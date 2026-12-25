@@ -56,6 +56,7 @@ class TestServerAndSdk(unittest.TestCase):
                 max_daily_loss_pct=2.0,
                 estimated_fee_bps=0.0,
                 estimated_slippage_bps=0.0,
+                max_price_deviation_pct=0.0,
             ),
             api_token=self.token,
         )

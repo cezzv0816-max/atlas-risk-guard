@@ -52,7 +52,7 @@ class TestAuditAndLocks(unittest.TestCase):
             key = "v2-hmac-secret"
             gate = PreTradeRiskGate(
                 data_dir=td,
-                config=GateConfig.standalone_rules_only(enable_reservations=False, estimated_fee_bps=0, estimated_slippage_bps=0),
+                config=GateConfig.standalone_rules_only(enable_reservations=False, estimated_fee_bps=0, estimated_slippage_bps=0, max_price_deviation_pct=0),
                 hmac_key=key,
                 fsync_audit=True,
             )
@@ -88,7 +88,7 @@ class TestAuditAndLocks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             gate = PreTradeRiskGate(
                 data_dir=td,
-                config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0),
+                config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0, max_price_deviation_pct=0),
             )
             gate.audit_path.write_text("{corrupt-tail\n", encoding="utf-8")
             res = gate.evaluate({

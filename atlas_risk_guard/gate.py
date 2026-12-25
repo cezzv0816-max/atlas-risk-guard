@@ -294,6 +294,8 @@ class PreTradeRiskGate:
         reservation: dict[str, Any] | None = None,
         mode_override_ignored: bool = False,
         request_positions_ignored: bool = False,
+        reference_price_source: str | None = None,
+        reduce_only: bool = False,
     ) -> dict[str, Any]:
         failed = [c for c in checks if not c.passed]
         failed_codes = [c.code for c in failed]
@@ -330,6 +332,10 @@ class PreTradeRiskGate:
         }
         if reservation is not None:
             receipt["reservation"] = reservation
+        if reference_price_source is not None:
+            receipt["reference_price_source"] = reference_price_source
+        if reduce_only:
+            receipt["reduce_only"] = True
         if mode_override_ignored:
             receipt["mode_override_ignored"] = True
         if request_positions_ignored:
@@ -407,8 +413,11 @@ class PreTradeRiskGate:
         instrument = InstrumentId.from_payload(safe_payload)
         raw_side = str(safe_payload.get("side") or safe_payload.get("direction") or "").strip().upper()
         side = "LONG" if raw_side in ("BUY", "LONG") else ("SHORT" if raw_side in ("SELL", "SHORT") else raw_side)
-        ccy = str(safe_payload.get("ccy") or safe_payload.get("account_ccy") or "USD").strip().upper()[:12] or "USD"
-        quote_ccy = str(safe_payload.get("quote_ccy") or ccy).strip().upper()[:12] or ccy
+        raw_ccy = safe_payload.get("ccy") or safe_payload.get("account_ccy")
+        ccy = str(raw_ccy or self._static_config.base_ccy or "USD").strip().upper()[:12] or "USD"
+        raw_quote_ccy = safe_payload.get("quote_ccy")
+        quote_ccy = str(raw_quote_ccy or ccy).strip().upper()[:12] or ccy
+        reduce_only = bool(safe_payload.get("reduce_only", False))
 
         with self._serialized_state_guard():
             # 1. Config & entry_pause system fail-closed checks
@@ -472,13 +481,9 @@ class PreTradeRiskGate:
                     f"Reservation ledger failed: {type(exc).__name__}: {exc}", cfg_sha=config_sha256, eff_mode=mode,
                 )
 
-            # Parse sizing, multiplier, FX, mark price, and exchange filters
+            # Parse sizing, authoritative contract_multiplier, authoritative FX, reference price & exchange filters
             entry = to_finite_float(safe_payload.get("entry_price"))
             stop = to_finite_float(safe_payload.get("stop_price"))
-            raw_mult = safe_payload.get("contract_multiplier")
-            mult = to_finite_float(raw_mult) if raw_mult is not None else 1.0
-            raw_fx = safe_payload.get("fx_rate")
-            fx_rate = to_finite_float(raw_fx) if raw_fx is not None else 1.0
             qty = to_finite_float(safe_payload.get("quantity"))
 
             raw_not_val = safe_payload.get("notional")
@@ -488,12 +493,82 @@ class PreTradeRiskGate:
 
             filter_error: str | None = None
             notional_mismatch_error: str | None = None
-            if mult is None or mult <= 0:
+            fx_or_multiplier_error: tuple[str, str] | None = None
+
+            # Resolve authoritative instrument_specs (status overrides / merges config)
+            cfg_spec = cfg.resolve_instrument_spec(instrument.lookup_keys())
+            status_specs = status.get("instrument_specs") if isinstance(status.get("instrument_specs"), dict) else {}
+            auth_spec: dict[str, Any] = dict(cfg_spec)
+            for lk in instrument.lookup_keys():
+                st_sp = status_specs.get(lk)
+                if isinstance(st_sp, dict):
+                    auth_spec.update(st_sp)
+                    break
+
+            # Quote currency enforcement against authoritative instrument spec
+            spec_qccy = str(auth_spec.get("quote_ccy") or "").strip().upper()
+            if spec_qccy:
+                if raw_quote_ccy and quote_ccy != spec_qccy:
+                    fx_or_multiplier_error = (
+                        "QUOTE_CCY_MISMATCH_FAIL_CLOSED",
+                        f"caller quote_ccy {quote_ccy!r} disagrees with authoritative spec {spec_qccy!r}",
+                    )
+                quote_ccy = spec_qccy
+
+            # Authoritative contract_multiplier enforcement (caller can NEVER shrink multiplier!)
+            auth_mult = to_finite_float(auth_spec.get("contract_multiplier"))
+            raw_mult = safe_payload.get("contract_multiplier")
+            req_mult = to_finite_float(raw_mult) if raw_mult is not None else None
+            mult = 1.0
+            if raw_mult is not None and (req_mult is None or req_mult <= 0):
                 filter_error = "contract_multiplier must be a positive number"
-                mult = 1.0
-            if fx_rate is None or fx_rate <= 0:
+            elif auth_mult is not None and auth_mult > 0:
+                if req_mult is not None and (
+                    req_mult < auth_mult - 1e-9 or abs(req_mult - auth_mult) / auth_mult > 1e-6
+                ):
+                    fx_or_multiplier_error = (
+                        "CONTRACT_MULTIPLIER_MISMATCH_FAIL_CLOSED",
+                        f"caller contract_multiplier {req_mult} disagrees with authoritative spec {auth_mult}",
+                    )
+                mult = max(auth_mult, req_mult) if req_mult is not None else auth_mult
+            elif req_mult is not None:
+                if abs(req_mult - 1.0) > 1e-9 and not cfg.trust_request_fx_and_multiplier:
+                    fx_or_multiplier_error = (
+                        "CONTRACT_MULTIPLIER_UNTRUSTED_FAIL_CLOSED",
+                        f"caller contract_multiplier {req_mult} rejected without authoritative instrument_specs "
+                        "(configure instrument_specs or explicitly set trust_request_fx_and_multiplier=True)",
+                    )
+                mult = req_mult
+
+            # Authoritative FX rate enforcement (caller can NEVER pass fx_rate=0.0001 to shrink notional!)
+            status_fx_rates = status.get("fx_rates") if isinstance(status.get("fx_rates"), dict) else None
+            auth_fx = cfg.resolve_fx_rate(quote_ccy, ccy, status_fx_rates)
+            raw_fx = safe_payload.get("fx_rate")
+            req_fx = to_finite_float(raw_fx) if raw_fx is not None else None
+            fx_rate = 1.0
+            if raw_fx is not None and (req_fx is None or req_fx <= 0):
                 filter_error = "fx_rate must be a positive number"
-                fx_rate = 1.0
+            elif auth_fx is not None and auth_fx > 0:
+                if req_fx is not None:
+                    if not cfg.trust_request_fx_and_multiplier and (
+                        req_fx < auth_fx - 1e-9 or abs(req_fx - auth_fx) / auth_fx > 0.01
+                    ):
+                        fx_or_multiplier_error = (
+                            "FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED",
+                            f"caller fx_rate {req_fx} disagrees with authoritative {quote_ccy}/{ccy} rate {auth_fx}",
+                        )
+                    fx_rate = max(auth_fx, req_fx)
+                else:
+                    fx_rate = auth_fx
+            else:
+                # Cross-currency order with NO authoritative rate configured or supplied in status.fx_rates
+                if cfg.trust_request_fx_and_multiplier and req_fx is not None and req_fx > 0:
+                    fx_rate = req_fx
+                elif fx_or_multiplier_error is None:
+                    fx_or_multiplier_error = (
+                        "FX_RATE_UNAVAILABLE_FAIL_CLOSED",
+                        f"no authoritative fx_rate configured or provided in status.fx_rates for {quote_ccy}/{ccy}",
+                    )
 
             if qty is not None and qty > 0 and entry is not None and entry > 0:
                 computed_not = abs(qty) * mult * entry
@@ -528,16 +603,21 @@ class PreTradeRiskGate:
             else:
                 equity_base = req_equity if (req_equity is not None and req_equity > 0) else live_equity
 
-            # Reference mark price (authoritative status.reference_prices takes precedence over caller)
+            # Reference mark price (authoritative status.reference_prices ALWAYS takes precedence)
             ref_prices = status.get("reference_prices") if isinstance(status.get("reference_prices"), dict) else {}
             mark_price = None
+            reference_price_source = "MISSING"
             for lk in instrument.lookup_keys():
                 mp = to_finite_float(ref_prices.get(lk))
                 if mp is not None and mp > 0:
                     mark_price = mp
+                    reference_price_source = "AUTHORITATIVE_CONTEXT"
                     break
             if mark_price is None:
-                mark_price = to_finite_float(safe_payload.get("mark_price") or safe_payload.get("reference_price"))
+                req_mp = to_finite_float(safe_payload.get("mark_price") or safe_payload.get("reference_price"))
+                if req_mp is not None and req_mp > 0:
+                    mark_price = req_mp
+                    reference_price_source = "REQUEST_UNTRUSTED"
 
             # Stop distance %
             stop_pct: float | None = None
@@ -638,6 +718,8 @@ class PreTradeRiskGate:
                 entry_price=entry,
                 stop_price=stop,
                 mark_price=mark_price,
+                reference_price_source=reference_price_source,
+                reduce_only=reduce_only,
                 quantity=qty,
                 contract_multiplier=mult,
                 fx_rate=fx_rate,
@@ -645,12 +727,14 @@ class PreTradeRiskGate:
                 loss_calc=loss_calc,
                 filter_error=filter_error,
                 notional_mismatch_error=notional_mismatch_error,
+                fx_or_multiplier_error=fx_or_multiplier_error,
                 config=cfg,
                 mode=mode,
                 applied_overrides=applied_overrides,
                 has_context_provider=self._context_provider is not None,
                 status=status,
                 news=news,
+                status_captured_at=None,
                 status_age_s=self._status_age_seconds(status, now) if self._context_provider is not None else None,
                 news_age_s=self._news_age_seconds(news, now) if self._context_provider is not None else None,
                 live_positions=live_pos,
@@ -708,6 +792,7 @@ class PreTradeRiskGate:
                 allow=allow, would_block=would_block, decision=decision, outcome_type=outcome_type,
                 checks=checks, applied_overrides=applied_overrides, reservation=reservation_rec,
                 mode_override_ignored=mode_override_ignored, request_positions_ignored=request_positions_ignored,
+                reference_price_source=reference_price_source, reduce_only=reduce_only,
             )
             return self._finalize_and_commit(rc, elapsed_s, dry_run=dry_run)
 

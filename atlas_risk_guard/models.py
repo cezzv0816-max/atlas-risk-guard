@@ -178,6 +178,8 @@ class EvaluationContext:
     entry_price: float | None
     stop_price: float | None
     mark_price: float | None
+    reference_price_source: str  # "AUTHORITATIVE_CONTEXT" | "REQUEST_UNTRUSTED" | "MISSING"
+    reduce_only: bool
     quantity: float | None
     contract_multiplier: float
     fx_rate: float
@@ -185,12 +187,14 @@ class EvaluationContext:
     loss_calc: LossCalculation | None
     filter_error: str | None
     notional_mismatch_error: str | None
+    fx_or_multiplier_error: tuple[str, str] | None
     config: Any  # GateConfig
     mode: str
     applied_overrides: list[str]
     has_context_provider: bool
     status: dict[str, Any]
     news: dict[str, Any]
+    status_captured_at: datetime | None
     status_age_s: float | None
     news_age_s: float | None
     live_positions: list[dict[str, Any]] | None

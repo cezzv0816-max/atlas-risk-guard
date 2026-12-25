@@ -42,6 +42,7 @@ class TestRulesAndEdgeCases(unittest.TestCase):
                     max_sector_positions=1,
                     estimated_fee_bps=0.0,
                     estimated_slippage_bps=0.0,
+                    max_price_deviation_pct=0.0,
                 ),
                 fsync_audit=False,
             )
@@ -72,6 +73,7 @@ class TestRulesAndEdgeCases(unittest.TestCase):
         provider_fedex = lambda: (
             {
                 "captured_at": now.isoformat(),
+                "reference_prices": {"AAPL": 100.0},
                 "operator_summary": {"position_exposure": {"rows": []}, "account_balance": {"equity": 1000.0}},
                 "catalyst_veto": {"active": {}},
             },
@@ -84,6 +86,7 @@ class TestRulesAndEdgeCases(unittest.TestCase):
         provider_fed = lambda: (
             {
                 "captured_at": now.isoformat(),
+                "reference_prices": {"AAPL": 100.0},
                 "operator_summary": {"position_exposure": {"rows": []}, "account_balance": {"equity": 1000.0}},
                 "catalyst_veto": {"active": {}},
             },
@@ -135,7 +138,7 @@ class TestRulesAndEdgeCases(unittest.TestCase):
 
     def test_open_stop_requires_positive_and_direction_when_mark_present(self):
         with tempfile.TemporaryDirectory() as td:
-            gate = PreTradeRiskGate(data_dir=td, config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0), fsync_audit=False)
+            gate = PreTradeRiskGate(data_dir=td, config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0, max_price_deviation_pct=0), fsync_audit=False)
             for bad_row in (
                 {"symbol": "ETH", "net_notional": 100.0, "exchange_stop_price": -1.0},
                 {"symbol": "ETH", "net_notional": 100.0, "mark_price": 100.0, "exchange_stop_price": 5000.0},  # Missing direction when mark_price given!
@@ -153,7 +156,7 @@ class TestRulesAndEdgeCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             gate = PreTradeRiskGate(
                 data_dir=td,
-                config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0),
+                config=GateConfig.standalone_rules_only(estimated_fee_bps=0, estimated_slippage_bps=0, max_price_deviation_pct=0),
                 extra_rules=[_BlockWeekendSymbolRule()],
                 fsync_audit=False,
             )

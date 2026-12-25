@@ -41,10 +41,28 @@ class Rule(Protocol):
         ...
 
 
-def position_notional_base(row: dict[str, Any]) -> tuple[float, bool]:
-    """Extract absolute notional in account base currency from a live position dict."""
-    fx = to_finite_float(row.get("fx_rate"))
-    eff_fx = fx if (fx is not None and fx > 0) else 1.0
+def position_notional_base(
+    row: dict[str, Any],
+    *,
+    cfg: Any = None,
+    status_fx_rates: dict[str, Any] | None = None,
+    account_ccy: str = "USD",
+) -> tuple[float, bool]:
+    """Extract absolute notional in account base currency from a live position dict.
+
+    Anti-spoofing: if authoritative FX rate exists for `row.quote_ccy`, a caller-supplied
+    `row.fx_rate` can NEVER weaken (reduce) the effective FX multiplier.
+    """
+    req_fx = to_finite_float(row.get("fx_rate"))
+    row_qccy = str(row.get("quote_ccy") or row.get("ccy") or account_ccy).strip().upper()
+    auth_fx = cfg.resolve_fx_rate(row_qccy, account_ccy, status_fx_rates) if cfg is not None else None
+    if auth_fx is not None and auth_fx > 0:
+        if req_fx is not None and req_fx > 0:
+            eff_fx = max(auth_fx, req_fx)
+        else:
+            eff_fx = auth_fx
+    else:
+        eff_fx = req_fx if (req_fx is not None and req_fx > 0) else 1.0
     for key in ("notional_base", "net_notional", "notional", "notional_usdt"):
         v = to_finite_float(row.get(key))
         if v is not None:
@@ -127,6 +145,17 @@ class InputSchemaRule:
                 ctx.filter_error,
                 {"min_notional": ctx.payload.get("min_notional"), "step_size": ctx.payload.get("step_size")},
             )]
+        if ctx.fx_or_multiplier_error:
+            err_code, err_msg = ctx.fx_or_multiplier_error
+            return [RiskCheck(
+                self.name, False, err_code, err_msg,
+                {
+                    "quote_ccy": ctx.quote_ccy,
+                    "ccy": ctx.ccy,
+                    "fx_rate": ctx.payload.get("fx_rate"),
+                    "contract_multiplier": ctx.payload.get("contract_multiplier"),
+                },
+            )]
         if ctx.notional_mismatch_error:
             return [RiskCheck(
                 self.name, False, "NOTIONAL_MULTIPLIER_MISMATCH",
@@ -186,30 +215,56 @@ class StopWidthCeilingRule:
 
 
 class PriceDeviationRule:
-    """Anti-fat-finger guard: blocks orders whose entry_price deviates wildly from mark_price."""
+    """Anti-fat-finger guard: blocks orders whose entry_price deviates wildly from authoritative mark_price."""
 
     name = "PRICE_DEVIATION_GUARD"
 
     def evaluate(self, ctx: EvaluationContext) -> list[RiskCheck]:
         cfg = ctx.config
+        if cfg.max_price_deviation_pct <= 0:
+            return [RiskCheck(self.name, True, "DISABLED_BY_CONFIG", "max_price_deviation_pct=0")]
         if ctx.entry_price is None or ctx.entry_price <= 0:
             return []
+
         ref = ctx.mark_price
-        if ref is None or ref <= 0:
+        src = ctx.reference_price_source
+        if src == "MISSING" or ref is None or ref <= 0:
             if cfg.require_reference_price:
                 return [RiskCheck(
                     self.name, False, "REFERENCE_PRICE_MISSING_FAIL_CLOSED",
-                    "Fail-Closed: positive mark_price/reference_price required for fat-finger check",
+                    "Fail-Closed: positive authoritative reference_price/mark_price required when price deviation guard is enabled",
+                    {"reference_price_source": "MISSING", "max_price_deviation_pct": cfg.max_price_deviation_pct},
                 )]
-            return [RiskCheck(self.name, True, "SKIPPED_OPTIONAL_REF_PRICE", "mark_price not supplied")]
+            return [RiskCheck(self.name, True, "SKIPPED_OPTIONAL_REF_PRICE", "reference_price not supplied")]
+
+        if src == "REQUEST_UNTRUSTED" and not cfg.trust_request_reference_price:
+            return [RiskCheck(
+                self.name, False, "REFERENCE_PRICE_UNTRUSTED_FAIL_CLOSED",
+                "Fail-Closed: caller-supplied mark_price rejected in enforce mode; supply authoritative status.reference_prices or explicitly opt in with trust_request_reference_price=True",
+                {"reference_price_source": "REQUEST_UNTRUSTED", "mark_price": ref},
+            )]
+
         dev_pct = abs(ctx.entry_price - ref) / ref * 100.0
+        det = {
+            "entry_price": ctx.entry_price,
+            "mark_price": ref,
+            "reference_price_source": src,
+            "deviation_pct": round(dev_pct, 4),
+            "limit_pct": cfg.max_price_deviation_pct,
+        }
         if dev_pct > cfg.max_price_deviation_pct + _EPS:
             return [RiskCheck(
                 self.name, False, "PRICE_DEVIATION_EXCEEDS_LIMIT",
                 f"entry {ctx.entry_price} deviates {dev_pct:.2f}% from mark {ref} (> {cfg.max_price_deviation_pct:.2f}%)",
-                {"entry_price": ctx.entry_price, "mark_price": ref, "deviation_pct": round(dev_pct, 4), "limit_pct": cfg.max_price_deviation_pct},
+                det,
             )]
-        return [RiskCheck(self.name, True, "OK", f"deviation {dev_pct:.2f}% <= {cfg.max_price_deviation_pct:.2f}%")]
+        if src == "REQUEST_UNTRUSTED":
+            return [RiskCheck(
+                self.name, True, "OK_UNTRUSTED_REFERENCE",
+                f"deviation {dev_pct:.2f}% <= {cfg.max_price_deviation_pct:.2f}% [UNTRUSTED_REFERENCE]",
+                det,
+            )]
+        return [RiskCheck(self.name, True, "OK", f"deviation {dev_pct:.2f}% <= {cfg.max_price_deviation_pct:.2f}%", det)]
 
 
 class MaxOrderNotionalRule:
@@ -479,7 +534,12 @@ class PortfolioExposureRule:
             cur_notional = 0.0
             missing_notional: list[str] = []
             for p in live_pos:
-                pn, ok_n = position_notional_base(p)
+                pn, ok_n = position_notional_base(
+                    p,
+                    cfg=cfg,
+                    status_fx_rates=ctx.status.get("fx_rates") if isinstance(ctx.status, dict) else None,
+                    account_ccy=ctx.ccy,
+                )
                 if not ok_n:
                     missing_notional.append(_row_instrument_keys(p)[0] if _row_instrument_keys(p) else "UNKNOWN")
                 else:

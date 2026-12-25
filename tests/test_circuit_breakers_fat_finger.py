@@ -37,6 +37,7 @@ class TestCircuitBreakersAndFatFinger(unittest.TestCase):
                     enable_reservations=False,
                     estimated_fee_bps=0.0,
                     estimated_slippage_bps=0.0,
+                    trust_request_reference_price=True,
                 ),
                 fsync_audit=False,
             )
@@ -70,6 +71,7 @@ class TestCircuitBreakersAndFatFinger(unittest.TestCase):
                 config=GateConfig.standalone_rules_only(
                     max_price_deviation_pct=2.0,
                     require_reference_price=True,
+                    trust_request_reference_price=True,
                     max_single_order_notional=500.0,
                     max_single_order_equity_ratio=1.0,
                     max_orders_per_minute=2,

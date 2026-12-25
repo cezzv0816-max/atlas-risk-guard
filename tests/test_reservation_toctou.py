@@ -28,6 +28,7 @@ class TestReservationAndToctou(unittest.TestCase):
                     reservation_ttl_seconds=0.3,
                     estimated_fee_bps=0.0,
                     estimated_slippage_bps=0.0,
+                    max_price_deviation_pct=0.0,
                 ),
             )
             order = {
@@ -81,6 +82,7 @@ class TestReservationAndToctou(unittest.TestCase):
                     max_orders_per_minute=100,
                     estimated_fee_bps=0.0,
                     estimated_slippage_bps=0.0,
+                    max_price_deviation_pct=0.0,
                 ),
                 fsync_audit=False,
             )
@@ -114,7 +116,7 @@ class TestReservationAndToctou(unittest.TestCase):
             "from atlas_risk_guard import GateConfig, PreTradeRiskGate\n"
             "g = PreTradeRiskGate(data_dir=sys.argv[2], config=GateConfig.standalone_rules_only("
             "max_open_positions=3, max_other_sector_positions=3, max_orders_per_minute=100, "
-            "estimated_fee_bps=0.0, estimated_slippage_bps=0.0), fsync_audit=False)\n"
+            "estimated_fee_bps=0.0, estimated_slippage_bps=0.0, max_price_deviation_pct=0.0), fsync_audit=False)\n"
             "wid = sys.argv[3]\n"
             "allows = 0\n"
             "for i in range(4):\n"

@@ -53,6 +53,7 @@ class TestLossModel(unittest.TestCase):
                     estimated_fee_bps=10.0,
                     estimated_slippage_bps=10.0,
                     gap_risk_multiplier=1.0,
+                    max_price_deviation_pct=0.0,
                 ),
             )
             res = gate.evaluate({
@@ -68,12 +69,16 @@ class TestLossModel(unittest.TestCase):
             gate = PreTradeRiskGate(
                 data_dir=td,
                 config=GateConfig.standalone_rules_only(
+                    base_ccy="EUR",
+                    fx_rates={"USD/EUR": 0.92},
+                    instrument_specs={"CME:MNQ": {"contract_multiplier": 2.0, "quote_ccy": "USD"}},
                     max_loss_per_trade_pct=1.0,
                     estimated_fee_bps=0.0,
                     estimated_slippage_bps=0.0,
+                    max_price_deviation_pct=0.0,
                 ),
             )
-            # CME MNQ: 1 contract * $2/pt * 21000 = $42,000 quote USD; EUR account with fx_rate=0.92 -> 38,640 EUR
+            # CME MNQ: 1 contract * $2/pt * 21000 = $42,000 quote USD; EUR account with authoritative fx_rate=0.92 -> 38,640 EUR
             # 1.0% stop on 50,000 EUR equity -> 0.77% loss -> ALLOW
             ok = gate.evaluate({
                 "venue": "CME", "symbol": "MNQ", "asset_class": "futures", "side": "LONG",
@@ -84,12 +89,35 @@ class TestLossModel(unittest.TestCase):
             })
             self.assertTrue(ok["allow"], ok)
 
+            # Caller tries to spoof tiny fx_rate=0.0001 to shrink exposure -> FAIL CLOSED!
+            spoof_fx = gate.evaluate({
+                "venue": "CME", "symbol": "MNQ", "asset_class": "futures", "side": "LONG",
+                "entry_price": 21000.0, "stop_price": 20790.0,
+                "quantity": 1, "contract_multiplier": 2.0,
+                "quote_ccy": "USD", "ccy": "EUR", "fx_rate": 0.0001,
+                "equity": 50000.0, "open_positions": [],
+            })
+            self.assertFalse(spoof_fx["allow"])
+            self.assertIn("FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED", spoof_fx["blocked_by"])
+
+            # Caller tries to spoof tiny contract_multiplier=0.01 -> FAIL CLOSED!
+            spoof_mult = gate.evaluate({
+                "venue": "CME", "symbol": "MNQ", "asset_class": "futures", "side": "LONG",
+                "entry_price": 21000.0, "stop_price": 20790.0,
+                "quantity": 1, "contract_multiplier": 0.01,
+                "quote_ccy": "USD", "ccy": "EUR", "fx_rate": 0.92,
+                "equity": 50000.0, "open_positions": [],
+            })
+            self.assertFalse(spoof_mult["allow"])
+            self.assertIn("CONTRACT_MULTIPLIER_MISMATCH_FAIL_CLOSED", spoof_mult["blocked_by"])
+
             # Caller passes BOTH quantity*multiplier*entry ($42,000) AND wrong notional ($21,000) -> FAIL CLOSED!
             mismatch = gate.evaluate({
                 "venue": "CME", "symbol": "MNQ", "asset_class": "futures", "side": "LONG",
                 "entry_price": 21000.0, "stop_price": 20790.0,
                 "quantity": 1, "contract_multiplier": 2.0,
                 "notional": 21000.0,  # Forgot multiplier!
+                "quote_ccy": "USD", "ccy": "EUR", "fx_rate": 0.92,
                 "equity": 50000.0, "open_positions": [],
             })
             self.assertFalse(mismatch["allow"])

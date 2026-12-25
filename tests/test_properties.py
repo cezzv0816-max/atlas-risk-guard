@@ -95,6 +95,7 @@ class TestMathematicalProperties(unittest.TestCase):
                         max_orders_per_minute=chunks + 5,
                         estimated_fee_bps=0.0,
                         estimated_slippage_bps=0.0,
+                        max_price_deviation_pct=0.0,
                     ),
                     fsync_audit=False,
                     persist_state=False,
