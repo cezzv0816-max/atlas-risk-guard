@@ -110,7 +110,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ## Testing & Benchmarks
 
 ```bash
-# Zero-dependency stdlib suite (45 tests: unit, 16-thread/4-process TOCTOU, HTTP fuzzing, 250-trial properties & dual-audit PoC regressions)
+# Zero-dependency stdlib suite (49 tests: unit, CLI, HTTP endpoints/fuzzing, 16-thread/4-process TOCTOU, 250-trial properties & audit PoC regressions)
 python -m unittest discover -s tests -v
 
 # Optional dev extras (Hypothesis property tests + >=85% coverage gate)

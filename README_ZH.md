@@ -77,7 +77,7 @@ if verdict["allow"]:
 ## 测试与压测
 
 ```bash
-python -m unittest discover -s tests -v              # 45 项零依赖单测 + 并发 TOCTOU + HTTP Fuzz + 双轮审计 PoC 回归
+python -m unittest discover -s tests -v              # 49 项零依赖单测（含 CLI/HTTP/并发 TOCTOU/Fuzz/审计 PoC 回归，CI 含 Hypothesis 共 51 项，覆盖率 89%）
 python examples/benchmark_gate.py                   # 本机延迟与吞吐实测
 ```
 
