@@ -1,0 +1,48 @@
+# Atlas Risk Guard v1.5 — Prometheus Scrape & Alerting Reference
+# Drop the scrape job into prometheus.yml and alert rules into alerts/atlas-gate.yml.
+
+scrape_configs:
+  - job_name: "atlas-pre-trade-gate"
+    scrape_interval: 15s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:8899"]
+
+# Reference Alert Rules (save under your Prometheus rule_files directory):
+# groups:
+#   - name: atlas-risk-gate-alerts
+#     rules:
+#       - alert: AtlasGateConfigFailClosed
+#         expr: atlas_gate_config_healthy == 0
+#         for: 15s
+#         labels:
+#           severity: critical
+#         annotations:
+#           summary: "Atlas Pre-Trade Gate configuration failed closed"
+#           description: "All new orders are being denied with SYSTEM_ERROR until gate config is repaired."
+#
+#       - alert: AtlasGateSystemErrorsDetected
+#         expr: sum(increase(atlas_pre_trade_check_errors_total[5m])) > 0
+#         for: 1m
+#         labels:
+#           severity: critical
+#         annotations:
+#           summary: "Atlas Pre-Trade Gate emitted SYSTEM_ERROR fail-closed denials"
+#
+#       - alert: AtlasGateHighRejectionRate
+#         expr: |
+#           100 * sum(rate(atlas_pre_trade_check_rejects_total[15m]))
+#           / clamp_min(sum(rate(atlas_pre_trade_check_requests_total[15m])), 1e-9) > 60
+#         for: 10m
+#         labels:
+#           severity: warning
+#         annotations:
+#           summary: "Over 60% of strategy entries rejected or shadow-flagged in the last 15m"
+#
+#       - alert: AtlasGateLatencyHigh
+#         expr: histogram_quantile(0.95, sum by (le) (rate(atlas_pre_trade_check_latency_seconds_bucket[5m]))) > 0.25
+#         for: 5m
+#         labels:
+#           severity: warning
+#         annotations:
+#           summary: "Atlas Pre-Trade Gate P95 evaluation latency exceeded 250ms"

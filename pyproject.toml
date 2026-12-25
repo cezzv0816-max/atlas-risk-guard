@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atlas-risk-guard"
+version = "2.0.0"
+description = "Zero-dependency Fail-Closed local Pre-Trade Risk Guard SDK with atomic in-flight quota reservations, account circuit breakers, anti-fat-finger rules, and append-only audit chains"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Atlas Risk Guard Contributors"}
+]
+keywords = ["trading", "quant", "pre-trade", "risk-management", "fail-closed", "circuit-breaker", "audit-log"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "hypothesis>=6.100",
+    "coverage>=7.5",
+]
+
+[project.urls]
+Repository = "https://github.com/cezzv0816-max/atlas-risk-guard"
+Changelog = "https://github.com/cezzv0816-max/atlas-risk-guard/blob/main/CHANGELOG.md"
+Issues = "https://github.com/cezzv0816-max/atlas-risk-guard/issues"
+
+[project.scripts]
+atlas-gate-server = "atlas_risk_guard.server:main"
+atlas-verify-audit = "atlas_risk_guard.verify_audit:main"
+atlas-audit-report = "atlas_risk_guard.audit_report:main"
+atlas-entry-pause = "atlas_risk_guard.entry_pause:main"
+atlas-preflight-canary = "atlas_risk_guard.preflight_canary:main"
+
+[tool.setuptools.packages.find]
+include = ["atlas_risk_guard*"]
+
+[tool.setuptools.package-data]
+atlas_risk_guard = ["py.typed"]

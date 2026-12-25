@@ -1,0 +1,29 @@
+services:
+  atlas-risk-gate:
+    build: .
+    container_name: atlas-risk-gate
+    restart: unless-stopped
+    ports:
+      # Loopback-only host mapping; front with Caddy/Nginx/Tailscale TLS if ever accessed off loopback
+      - "127.0.0.1:8899:8899"
+    environment:
+      - ATLAS_HOST=0.0.0.0
+      - ATLAS_PORT=8899
+      - ATLAS_ALLOW_NON_LOOPBACK=1
+      # REQUIRED: refuses to start unless operator sets a strong random token
+      - ATLAS_API_TOKEN=${ATLAS_API_TOKEN:?Set a strong random ATLAS_API_TOKEN before starting}
+      # Recommended: out-of-band HMAC key + external log shipping / anchoring
+      # - ATLAS_AUDIT_HMAC_KEY=${ATLAS_AUDIT_HMAC_KEY}
+      - ATLAS_GATE_MODE=enforce
+      - ATLAS_DATA_DIR=/app/data
+      # Option A (full macro/earnings/news + authoritative positions): mount snapshot and set ATLAS_CONTEXT_FILE
+      # - ATLAS_CONTEXT_FILE=/app/data/broker_context.json
+      # Option B (default): standalone rules only (macro/earnings/news explicitly DISABLED_BY_CONFIG)
+      - ATLAS_STANDALONE_RULES_ONLY=1
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8899/health', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
