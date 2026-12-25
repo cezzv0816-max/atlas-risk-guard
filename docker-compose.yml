@@ -10,13 +10,16 @@ services:
       - ATLAS_HOST=0.0.0.0
       - ATLAS_PORT=8899
       - ATLAS_ALLOW_NON_LOOPBACK=1
-      # REQUIRED: refuses to start unless operator sets a strong random token
+      # REQUIRED: trader / read-only token (can ONLY call pre-trade-check and GET endpoints)
       - ATLAS_API_TOKEN=${ATLAS_API_TOKEN:?Set a strong random ATLAS_API_TOKEN before starting}
+      # OPTIONAL (must differ from ATLAS_API_TOKEN): privileged OMS/operator token for confirm/release/outcome/reset
+      # If unset, those mutation endpoints fail closed with HTTP 403.
+      # - ATLAS_OPERATOR_TOKEN=${ATLAS_OPERATOR_TOKEN}
       # Recommended: out-of-band HMAC key + external log shipping / anchoring
       # - ATLAS_AUDIT_HMAC_KEY=${ATLAS_AUDIT_HMAC_KEY}
       - ATLAS_GATE_MODE=enforce
       - ATLAS_DATA_DIR=/app/data
-      # Option A (full macro/earnings/news + authoritative positions): mount snapshot and set ATLAS_CONTEXT_FILE
+      # Option A (full macro/earnings/news + authoritative positions/reference_prices): mount snapshot
       # - ATLAS_CONTEXT_FILE=/app/data/broker_context.json
       # Option B (default): standalone rules only (macro/earnings/news explicitly DISABLED_BY_CONFIG)
       - ATLAS_STANDALONE_RULES_ONLY=1

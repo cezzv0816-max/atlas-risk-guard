@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Minimal 25-line in-process v2.0 quickstart: evaluate -> reserve -> confirm/release."""
+"""Minimal 25-line in-process v2.1 quickstart with authoritative reference_prices & snapshot-gated confirm."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import pathlib
 import sys
 import tempfile
@@ -14,10 +15,25 @@ from atlas_risk_guard import GateConfig, PreTradeRiskGate
 
 
 def main() -> None:
+    def broker_snapshot():
+        now = datetime.now(timezone.utc).isoformat()
+        return (
+            {
+                "captured_at": now,
+                "reference_prices": {"BINANCE:BTC": 94150.0},
+                "operator_summary": {
+                    "account_balance": {"equity": 1000.0},
+                    "position_exposure": {"rows": []},
+                },
+            },
+            {},
+        )
+
     with tempfile.TemporaryDirectory() as td:
         gate = PreTradeRiskGate(
             data_dir=td,
             config=GateConfig.standalone_rules_only(mode="enforce", max_loss_per_trade_pct=1.0),
+            context_provider=broker_snapshot,
         )
         verdict = gate.evaluate({
             "account_id": "main",
@@ -28,21 +44,19 @@ def main() -> None:
             "asset_class": "crypto",
             "side": "LONG",
             "entry_price": 94200.0,
-            "mark_price": 94150.0,
             "stop_price": 91400.0,
             "notional": 200.0,
-            "equity": 1000.0,
             "ccy": "USD",
             "min_notional": 100.0,
             "step_size": 0.001,
-            "open_positions": [],
         })
-        print(f"decision={verdict['decision']} allow={verdict['allow']} latency={verdict['latency_ms']}ms")
+        print(f"decision={verdict['decision']} allow={verdict['allow']} ref={verdict['reference_price_source']} latency={verdict['latency_ms']}ms")
         assert verdict["allow"] is True
         resv_id = verdict["reservation"]["reservation_id"]
-        # Once exchange confirms fill (or cancels), release the in-flight reservation:
-        gate.confirm_reservation(resv_id, account_id="main")
-        print(f"confirmed reservation={resv_id} active_remaining={len(gate.active_reservations())}")
+        # Confirm marks FILLED_PENDING_SNAPSHOT until broker_snapshot.captured_at >= confirmed_at:
+        conf = gate.confirm_reservation(resv_id, account_id="main")
+        assert conf is not None and conf["state"] == "FILLED_PENDING_SNAPSHOT"
+        print(f"confirmed reservation={resv_id} state={conf['state']}")
 
 
 if __name__ == "__main__":

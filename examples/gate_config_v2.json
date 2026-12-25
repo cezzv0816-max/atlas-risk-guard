@@ -3,9 +3,12 @@
   "allow_request_mode_override": false,
   "trust_request_positions": false,
   "trust_request_equity": false,
+  "trust_request_reference_price": false,
+  "trust_request_fx_and_multiplier": false,
   "require_risk_inputs": true,
   "require_live_context": true,
-  "context_max_age_seconds": 600,
+  "context_max_age_seconds": 60.0,
+  "base_ccy": "USD",
   "max_stop_distance_pct": 6.0,
   "asset_class_max_stop_pct": {
     "crypto": 8.0,
@@ -18,9 +21,13 @@
   "estimated_fee_bps": 10.0,
   "estimated_slippage_bps": 10.0,
   "gap_risk_multiplier": 1.0,
-  "symbol_exchange_filters": {
-    "BINANCE:BTC": { "min_notional": 100.0, "step_size": 0.001 },
-    "CME:MNQ": { "step_size": 1.0 }
+  "fx_rates": {
+    "EUR/USD": 1.08,
+    "CNY/USD": 0.14
+  },
+  "instrument_specs": {
+    "BINANCE:BTC": { "min_notional": 100.0, "step_size": 0.001, "quote_ccy": "USD" },
+    "CME:MNQ": { "contract_multiplier": 2.0, "step_size": 1.0, "quote_ccy": "USD" }
   },
   "sector_map": {
     "BINANCE:BTC": "crypto",
@@ -35,16 +42,19 @@
   "max_other_sector_positions": 2,
   "allow_addon_bypass_caps": false,
   "max_total_leverage": 3.0,
-  "reservation_ttl_seconds": 30.0,
+  "reservation_ttl_seconds": 120.0,
   "enable_reservations": true,
+  "fsync_state": true,
   "max_price_deviation_pct": 3.0,
-  "require_reference_price": false,
+  "require_reference_price": true,
   "max_single_order_equity_ratio": 1.5,
   "max_orders_per_minute": 12,
   "max_daily_loss_pct": 3.0,
   "max_drawdown_pct": 10.0,
   "max_consecutive_losses": 5,
   "consecutive_loss_cooldown_minutes": 60.0,
+  "trading_day_utc_offset_hours": 0.0,
+  "trading_day_rollover_hour": 0,
   "params_by": {
     "accounts": {
       "prop-eval": {

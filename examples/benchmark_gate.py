@@ -45,6 +45,7 @@ def _ctx():
     return (
         {
             "captured_at": now,
+            "reference_prices": {"BINANCE:BTC": 94000.0, "BTC": 94000.0},
             "operator_summary": {"position_exposure": {"rows": []}, "account_balance": {"equity": 10000.0}},
             "catalyst_veto": {"active": {}},
         },
