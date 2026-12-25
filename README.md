@@ -112,7 +112,7 @@ Every rule is an independent, unit-testable class in [`atlas_risk_guard/rules.py
 ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secret>" \
   atlas-gate-server --context-file data/broker_context.json
 
-# Or standalone rules-only mode (macro/earnings/news explicitly DISABLED_BY_CONFIG):
+# Or standalone rules-only mode (11/14 core rules active; only external macro/earnings/news are DISABLED_BY_CONFIG):
 ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secret>" \
   atlas-gate-server --standalone-rules-only
 ```
@@ -126,7 +126,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 
 | Guaranteed in Code | Requires Operator Setup | Explicitly Out of Scope |
 |---|---|---|
-| Fail-Closed defaults across missing inputs, undated/stale/future-skewed (`>60s`) snapshots, negative/inverted/undirected open stops, caller-forged `mark_price`/`fx_rate`/`contract_multiplier`, and corrupted state/config | Real broker snapshot via `--context-file` (see [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) — emits `status` only with `currency="USDC"` so align `base_ccy="USDC"`, full stop `sz` verification, and `news=None`) + external macro/news feed or `--standalone-rules-only` | **Not** an exchange OMS, order router, or replacement for exchange-native reduce-only stops |
+| Fail-Closed defaults across missing inputs, undated/stale/future-skewed (`>60s`) snapshots, negative/inverted/undirected open stops, caller-forged `ccy`/`quote_ccy`/`mark_price`/`fx_rate`/`contract_multiplier`, and corrupted state/config | Real broker snapshot via `--context-file` using any of the **5 bundled read-only adapters** in [`adapters/`](./adapters/README.md) (Binance USD-M, Bybit V5, Hyperliquid, IBKR, MT5 — all enforce `>=99.9%` stop coverage, align `base_ccy`, and emit `news=None`) + external macro/news feed or `--standalone-rules-only` (keeps **11/14** core rules active; disables only the 3 external calendar/news rules) | **Not** an exchange OMS, order router, or replacement for exchange-native reduce-only stops |
 | Lock-free context fetch + serialized `evaluate + reserve` (`fsync_state=True`), snapshot-gated confirm, full-fingerprint idempotency, verified `reduce_only`, and two-role HTTP token split (`ATLAS_API_TOKEN` vs `ATLAS_OPERATOR_TOKEN`) | Distinct strong `ATLAS_API_TOKEN` & `ATLAS_OPERATOR_TOKEN`, plus TLS termination (Caddy/Nginx/Tailscale) if ever accessed off loopback | **Not** multi-host HA, fine-grained RBAC, or four-eyes approval workflow |
 | Timed cross-process locked `O_APPEND + fsync` JSONL audit log with `config_sha256`, genesis head check (`first_seq == 1`), audited operator resets, and optional `ATLAS_AUDIT_HMAC_KEY` | Out-of-band `ATLAS_AUDIT_HMAC_KEY` **plus** off-host log shipping / external anchoring of `(last_seq, head_sha256)` to detect tail truncation | **Not** a trading strategy, rolling correlation estimator, or profitability guarantee |
 

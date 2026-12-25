@@ -83,7 +83,7 @@ if verdict["allow"]:
 
 | 代码已保证 | 需部署方自行配合 | 明确超出范围 / 不宣称 |
 |---|---|---|
-| 缺输入、缺/过期/未来偏移时间戳、伪造 `mark_price`/`fx_rate`/`contract_multiplier`、部分覆盖/负数/反向在仓止损、配置或审计尾损坏一律 Fail-Closed | 通过 `--context-file` 接入真实券商/行情/新闻快照，或显式使用 `--standalone-rules-only` | **不替代**交易所原生 `reduce-only` 止损或完整 OMS 订单状态机 |
+| 缺输入、缺/过期/未来偏移时间戳、伪造 `ccy`/`quote_ccy`/`mark_price`/`fx_rate`/`contract_multiplier`、部分覆盖/负数/反向在仓止损、配置或审计尾损坏一律 Fail-Closed | 通过 `--context-file` 运行 [`adapters/`](./adapters/README.md) 内置的 **5 个只读券商适配器**（Binance USD-M / Bybit V5 / Hyperliquid / IBKR / MT5，统一 `>=99.9%` 止损核验且 `news=None`），配合外部新闻源或 `--standalone-rules-only`（保留 **11/14** 条核心规则，仅关闭外部宏观/财报/新闻 3 层） | **不替代**交易所原生 `reduce-only` 止损或完整 OMS 订单状态机 |
 | 锁外取快照 + `fsync_state=True` 串行预占、快照追平确认、全指纹幂等、核验型 `reduce_only`、双角色 Token 权限隔离 | 分别配置强随机 `ATLAS_API_TOKEN` 与 `ATLAS_OPERATOR_TOKEN`；跨机访问务必前置 Caddy/Nginx/Tailscale TLS | **不含**多机高可用（HA）、细粒度 RBAC 或四眼审批流 |
 | 带超时跨进程锁 `O_APPEND + fsync` 审计链，绑定 `config_sha256`、创世头校验、人工解锁留痕与可选 `ATLAS_AUDIT_HMAC_KEY` | 配置带外 `ATLAS_AUDIT_HMAC_KEY` **并异机投递/外部锚定 `(last_seq, head_sha256)`** 以防删尾或本机 root 篡改 | **不提供**策略 alpha、实时滚动相关性估计或收益承诺 |
 
