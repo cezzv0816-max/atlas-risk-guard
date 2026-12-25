@@ -43,6 +43,8 @@ def main() -> None:
                 max_loss_per_trade_pct=1.0,
                 instrument_specs={
                     "CME:MNQ": {"contract_multiplier": 2.0, "quote_ccy": "USD", "step_size": 1.0},
+                    "SSE:600000.SS": {"quote_ccy": "CNY"},
+                    "SZSE:600000.SZ": {"quote_ccy": "CNY"},
                 },
                 fx_rates={"USD/EUR": 0.92, "CNY/EUR": 0.13},
                 sector_map={

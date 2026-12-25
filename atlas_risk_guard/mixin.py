@@ -254,6 +254,7 @@ def atlas_guard(
                     contract_multiplier=float(params["contract_multiplier"]) if params.get("contract_multiplier") is not None else None,
                     fx_rate=float(params["fx_rate"]) if params.get("fx_rate") is not None else None,
                     ccy=str(params["ccy"]) if params.get("ccy") else None,
+                    quote_ccy=str(params["quote_ccy"]) if params.get("quote_ccy") else None,
                     mark_price=float(params["mark_price"]) if params.get("mark_price") is not None else None,
                     min_notional=float(params["min_notional"]) if params.get("min_notional") is not None else None,
                     step_size=float(params["step_size"]) if params.get("step_size") is not None else None,

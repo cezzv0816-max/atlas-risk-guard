@@ -346,15 +346,33 @@ class PreTradeRiskGate:
         return [r for r in rows if isinstance(r, dict)]
 
     @staticmethod
-    def _live_equity(status: dict[str, Any]) -> float | None:
+    def _live_equity(status: dict[str, Any], *, base_ccy: str = "USD") -> tuple[float | None, str | None]:
+        """Extract authoritative account equity and its currency.
+
+        Prefers account-level summary (`equity` / `total_wallet_balance`) over scanning individual
+        `assets` rows so multi-asset/unified margin dust balances never shadow total equity.
+        """
         op = status.get("operator_summary") or {}
         bal = op.get("account_balance") or {}
-        for asset in (bal.get("assets") or []):
-            if isinstance(asset, dict) and str(asset.get("asset") or "").upper() in ("USDT", "USDC", "USD", "EUR", "CNY"):
-                v = to_finite_float(asset.get("marginBalance") or asset.get("walletBalance"))
-                if v and v > 0:
-                    return v
-        return to_finite_float(bal.get("total_wallet_balance") or bal.get("equity"))
+        if not isinstance(bal, dict):
+            return None, None
+        bal_ccy = str(bal.get("currency") or bal.get("ccy") or "").strip().upper()[:12] or None
+
+        summary_eq = to_finite_float(bal.get("equity") if bal.get("equity") is not None else bal.get("total_wallet_balance"))
+        if summary_eq is not None and summary_eq > 0:
+            return summary_eq, bal_ccy
+
+        target = str(bal_ccy or base_ccy or "USD").strip().upper()
+        usd_equiv = ("USD", "USDT", "USDC")
+        allowed_assets = (target,) if target not in usd_equiv else (target, *[c for c in usd_equiv if c != target])
+        assets = [a for a in (bal.get("assets") or []) if isinstance(a, dict)]
+        for want in allowed_assets:
+            for asset in assets:
+                if str(asset.get("asset") or "").strip().upper() == want:
+                    v = to_finite_float(asset.get("marginBalance") or asset.get("walletBalance"))
+                    if v is not None and v > 0:
+                        return v, want
+        return None, bal_ccy
 
     @staticmethod
     def _status_captured_at(status: dict[str, Any]) -> datetime | None:
@@ -525,10 +543,11 @@ class PreTradeRiskGate:
         instrument = InstrumentId.from_payload(safe_payload)
         raw_side = str(safe_payload.get("side") or safe_payload.get("direction") or "").strip().upper()
         side = "LONG" if raw_side in ("BUY", "LONG") else ("SHORT" if raw_side in ("SELL", "SHORT") else raw_side)
-        raw_ccy = safe_payload.get("ccy") or safe_payload.get("account_ccy")
-        ccy = str(raw_ccy or self._static_config.base_ccy or "USD").strip().upper()[:12] or "USD"
+        raw_req_ccy = safe_payload.get("ccy") or safe_payload.get("account_ccy")
+        req_ccy = str(raw_req_ccy).strip().upper()[:12] if raw_req_ccy is not None and str(raw_req_ccy).strip() else None
         raw_quote_ccy = safe_payload.get("quote_ccy")
-        quote_ccy = str(raw_quote_ccy or ccy).strip().upper()[:12] or ccy
+        req_quote_ccy = str(raw_quote_ccy).strip().upper()[:12] if raw_quote_ccy is not None and str(raw_quote_ccy).strip() else None
+        ccy = str(self._static_config.base_ccy or "USD").strip().upper()[:12] or "USD"
         reduce_only = bool(safe_payload.get("reduce_only", False))
 
         # Fetch live context OUTSIDE the serialized state lock so slow broker I/O never stalls concurrent orders!
@@ -613,6 +632,15 @@ class PreTradeRiskGate:
                     f"Reservation ledger failed: {type(exc).__name__}: {exc}", cfg_sha=config_sha256, eff_mode=mode,
                 )
 
+            # Resolve authoritative equity AND authoritative account base currency AFTER cfg.resolve_for()!
+            live_equity = None
+            live_equity_ccy: str | None = None
+            if self._context_provider is not None:
+                live_equity, live_equity_ccy = self._live_equity(status, base_ccy=cfg.base_ccy)
+
+            auth_account_ccy = str(live_equity_ccy or cfg.base_ccy or "USD").strip().upper()[:12] or "USD"
+            ccy = auth_account_ccy
+
             # Parse sizing, authoritative contract_multiplier, authoritative FX, reference price & exchange filters
             entry = to_finite_float(safe_payload.get("entry_price"))
             stop = to_finite_float(safe_payload.get("stop_price"))
@@ -627,6 +655,16 @@ class PreTradeRiskGate:
             notional_mismatch_error: str | None = None
             fx_or_multiplier_error: tuple[str, str] | None = None
 
+            # Anti-spoofing Path B: caller cannot override account base currency `ccy` to collapse FX to 1.0!
+            if req_ccy is not None and req_ccy != auth_account_ccy:
+                if cfg.trust_request_fx_and_multiplier:
+                    ccy = req_ccy
+                else:
+                    fx_or_multiplier_error = (
+                        "ACCOUNT_CCY_MISMATCH_FAIL_CLOSED",
+                        f"caller ccy {req_ccy!r} disagrees with authoritative account base_ccy {auth_account_ccy!r}",
+                    )
+
             # Resolve authoritative instrument_specs (status overrides / merges config)
             cfg_spec = cfg.resolve_instrument_spec(instrument.lookup_keys())
             status_specs = status.get("instrument_specs") if isinstance(status.get("instrument_specs"), dict) else {}
@@ -637,15 +675,30 @@ class PreTradeRiskGate:
                     auth_spec.update(st_sp)
                     break
 
-            # Quote currency enforcement against authoritative instrument spec
+            # Anti-spoofing Path A: caller cannot pick an arbitrary foreign `quote_ccy` (e.g. "CNY") on an
+            # instrument lacking an authoritative `instrument_specs.quote_ccy` to shrink notional via `fx_rates`!
             spec_qccy = str(auth_spec.get("quote_ccy") or "").strip().upper()
             if spec_qccy:
-                if raw_quote_ccy and quote_ccy != spec_qccy:
+                if req_quote_ccy is not None and req_quote_ccy != spec_qccy and fx_or_multiplier_error is None:
                     fx_or_multiplier_error = (
                         "QUOTE_CCY_MISMATCH_FAIL_CLOSED",
-                        f"caller quote_ccy {quote_ccy!r} disagrees with authoritative spec {spec_qccy!r}",
+                        f"caller quote_ccy {req_quote_ccy!r} disagrees with authoritative spec {spec_qccy!r}",
                     )
                 quote_ccy = spec_qccy
+            else:
+                if req_quote_ccy is not None and req_quote_ccy != ccy:
+                    if cfg.trust_request_fx_and_multiplier:
+                        quote_ccy = req_quote_ccy
+                    else:
+                        if fx_or_multiplier_error is None:
+                            fx_or_multiplier_error = (
+                                "INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED",
+                                f"caller quote_ccy {req_quote_ccy!r} (!= {ccy!r}) rejected because "
+                                f"{instrument.canonical_key} has no authoritative instrument_specs.quote_ccy",
+                            )
+                        quote_ccy = ccy
+                else:
+                    quote_ccy = ccy
 
             # Authoritative contract_multiplier enforcement (caller can NEVER shrink multiplier!)
             auth_mult = to_finite_float(auth_spec.get("contract_multiplier"))
@@ -658,18 +711,20 @@ class PreTradeRiskGate:
                 if req_mult is not None and (
                     req_mult < auth_mult - 1e-9 or abs(req_mult - auth_mult) / auth_mult > 1e-6
                 ):
-                    fx_or_multiplier_error = (
-                        "CONTRACT_MULTIPLIER_MISMATCH_FAIL_CLOSED",
-                        f"caller contract_multiplier {req_mult} disagrees with authoritative spec {auth_mult}",
-                    )
+                    if fx_or_multiplier_error is None:
+                        fx_or_multiplier_error = (
+                            "CONTRACT_MULTIPLIER_MISMATCH_FAIL_CLOSED",
+                            f"caller contract_multiplier {req_mult} disagrees with authoritative spec {auth_mult}",
+                        )
                 mult = max(auth_mult, req_mult) if req_mult is not None else auth_mult
             elif req_mult is not None:
                 if abs(req_mult - 1.0) > 1e-9 and not cfg.trust_request_fx_and_multiplier:
-                    fx_or_multiplier_error = (
-                        "CONTRACT_MULTIPLIER_UNTRUSTED_FAIL_CLOSED",
-                        f"caller contract_multiplier {req_mult} rejected without authoritative instrument_specs "
-                        "(configure instrument_specs or explicitly set trust_request_fx_and_multiplier=True)",
-                    )
+                    if fx_or_multiplier_error is None:
+                        fx_or_multiplier_error = (
+                            "CONTRACT_MULTIPLIER_UNTRUSTED_FAIL_CLOSED",
+                            f"caller contract_multiplier {req_mult} rejected without authoritative instrument_specs "
+                            "(configure instrument_specs or explicitly set trust_request_fx_and_multiplier=True)",
+                        )
                 mult = req_mult
 
             # Authoritative FX rate enforcement (caller can NEVER pass fx_rate=0.0001 to shrink notional!)
@@ -685,15 +740,15 @@ class PreTradeRiskGate:
                     if not cfg.trust_request_fx_and_multiplier and (
                         req_fx < auth_fx - 1e-9 or abs(req_fx - auth_fx) / auth_fx > 0.01
                     ):
-                        fx_or_multiplier_error = (
-                            "FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED",
-                            f"caller fx_rate {req_fx} disagrees with authoritative {quote_ccy}/{ccy} rate {auth_fx}",
-                        )
+                        if fx_or_multiplier_error is None:
+                            fx_or_multiplier_error = (
+                                "FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED",
+                                f"caller fx_rate {req_fx} disagrees with authoritative {quote_ccy}/{ccy} rate {auth_fx}",
+                            )
                     fx_rate = max(auth_fx, req_fx)
                 else:
                     fx_rate = auth_fx
             else:
-                # Cross-currency order with NO authoritative rate configured or supplied in status.fx_rates
                 if cfg.trust_request_fx_and_multiplier and req_fx is not None and req_fx > 0:
                     fx_rate = req_fx
                 elif fx_or_multiplier_error is None:
@@ -729,7 +784,6 @@ class PreTradeRiskGate:
             if raw_eq is None:
                 raw_eq = safe_payload.get("equity_usdt")
             req_equity = to_finite_float(raw_eq)
-            live_equity = self._live_equity(status) if self._context_provider is not None else None
             if self._context_provider is not None and not cfg.trust_request_equity:
                 equity_base = live_equity
             else:

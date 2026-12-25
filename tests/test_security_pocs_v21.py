@@ -79,14 +79,31 @@ class TestSecurityPocsV21(unittest.TestCase):
             self.assertFalse(r_spoof["allow"])
             self.assertIn("FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED", r_spoof["blocked_by"])
 
-            # Cross-currency spoof with unknown quote_ccy="ZZZ" and fx_rate=0.0001 -> FAIL CLOSED!
+            # Cross-currency spoof with unknown quote_ccy="ZZZ" on unspecified instrument -> FAIL CLOSED!
             r_fake_ccy = gate.evaluate({
                 "symbol": "BTC", "side": "LONG", "entry_price": 100.0, "stop_price": 99.0,
                 "notional": 50000.0, "equity": 1000.0, "quote_ccy": "ZZZ", "ccy": "USD",
                 "fx_rate": 0.0001, "open_positions": [],
             })
             self.assertFalse(r_fake_ccy["allow"])
-            self.assertIn("FX_RATE_UNAVAILABLE_FAIL_CLOSED", r_fake_ccy["blocked_by"])
+            self.assertIn("INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED", r_fake_ccy["blocked_by"])
+
+            # Specified foreign quote_ccy with no authoritative fx_rate -> FX_RATE_UNAVAILABLE_FAIL_CLOSED!
+            gate_missing_fx = PreTradeRiskGate(
+                data_dir=td,
+                config=GateConfig.standalone_rules_only(
+                    max_price_deviation_pct=0.0,
+                    enable_reservations=False,
+                    instrument_specs={"FOO": {"quote_ccy": "ZZZ"}},
+                ),
+                fsync_audit=False,
+            )
+            r_no_fx = gate_missing_fx.evaluate({
+                "symbol": "FOO", "side": "LONG", "entry_price": 100.0, "stop_price": 99.0,
+                "notional": 100.0, "equity": 1000.0, "open_positions": [],
+            })
+            self.assertFalse(r_no_fx["allow"])
+            self.assertIn("FX_RATE_UNAVAILABLE_FAIL_CLOSED", r_no_fx["blocked_by"])
 
             # Untrusted tiny contract_multiplier -> FAIL CLOSED!
             r_mult = gate.evaluate({
