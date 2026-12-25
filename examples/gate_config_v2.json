@@ -27,6 +27,7 @@
   },
   "instrument_specs": {
     "BINANCE:BTC": { "min_notional": 100.0, "step_size": 0.001, "quote_ccy": "USD" },
+    "BINANCE:ETH": { "min_notional": 100.0, "step_size": 0.001, "quote_ccy": "USD" },
     "CME:MNQ": { "contract_multiplier": 2.0, "step_size": 1.0, "quote_ccy": "USD" }
   },
   "sector_map": {
@@ -44,11 +45,13 @@
   "max_total_leverage": 3.0,
   "reservation_ttl_seconds": 120.0,
   "enable_reservations": true,
+  "expire_confirmed_reservations_on_ttl": false,
   "fsync_state": true,
   "max_price_deviation_pct": 3.0,
   "require_reference_price": true,
   "max_single_order_equity_ratio": 1.5,
   "max_orders_per_minute": 12,
+  "max_reduce_orders_per_minute": 24,
   "max_daily_loss_pct": 3.0,
   "max_drawdown_pct": 10.0,
   "max_consecutive_losses": 5,

@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.2.0] - 2026-12-25
+
+Complete closure of currency-identity anti-spoofing, `reduce_only` exit-reservation accounting, and non-expiring confirmed fill tracking:
+
+### Security Fixes
+- **Authoritative Account `ccy` & Instrument `quote_ccy` Lock (`gate.py`)**: Account base currency is now resolved strictly from authoritative `status.account_balance.currency` / `cfg.base_ccy` after `cfg.resolve_for()`; caller `ccy != base_ccy` fails closed (`ACCOUNT_CCY_MISMATCH_FAIL_CLOSED`), preventing FX collapse to `1.0`. Caller foreign `quote_ccy != base_ccy` on instruments lacking `instrument_specs.quote_ccy` fails closed (`INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED`), preventing leverage shrinkage via configured FX tables.
+- **In-Flight `REDUCE_ONLY` Exit Reservations (`reservation.py`, `rules.py`, `gate.py`)**: Allowed `reduce_only=True` exits now persist `kind="REDUCE_ONLY"` reservations (recording both `quantity` and `notional_base` with `client_order_id` idempotency) and deduct active/confirmed exit reservations from remaining closable size across sequential, mixed-unit, and concurrent exit orders — without consuming entry slots or inflating entry leverage.
+- **Mandatory `reduce_only` Size Verification, Limit Price Deviation & Dedicated Rate Limit (`rules.py`, `config.py`, `circuit_breaker.py`)**: Eliminated unverifiable `quantity`/`notional` fallthrough (`REDUCE_ONLY_SIZE_UNVERIFIABLE_FAIL_CLOSED`), applied `PriceDeviationRule` to limit exits (`entry_price > 0`), and added an independent sliding-window exit rate bucket (`max_reduce_orders_per_minute`, never trapped by entry rate limits).
+- **Non-Expiring Confirmed Fill Reservations (`reservation.py`, `config.py`, `gate.py`)**: Added `expire_confirmed_reservations_on_ttl=False` (default). `FILLED_PENDING_SNAPSHOT` reservations no longer silently vanish on TTL expiry; they settle ONLY when `status.captured_at >= confirmed_at` or via explicit operator `release_reservation()`, surfacing `snapshot_overdue=True` and `atlas_gate_overdue_confirmed_reservations` in `/metrics` and `/health`.
+- **Multi-Currency Equity Priority & HTTP Decorator Passthrough (`gate.py`, `mixin.py`)**: `_live_equity()` now prefers account summary totals (`equity` / `total_wallet_balance`) and strictly matches `base_ccy` when falling back to `assets`; HTTP `@atlas_guard` now forwards `quote_ccy` identically to in-process mode.
+
+### Tests
+- Added `tests/test_security_pocs_v22.py` (10 new PoC regression tests, bringing total suite to **45 tests**).
+
 ## [2.1.0] - 2026-12-25
 
 Security & lifecycle hardening addressing every finding from two independent adversarial code audits of `v2.0.0`:

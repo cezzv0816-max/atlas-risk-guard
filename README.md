@@ -1,10 +1,10 @@
-# Atlas Risk Guard (`v2.1.0`)
+# Atlas Risk Guard (`v2.2.0`)
 
-**Zero-dependency, Fail-Closed local pre-trade risk firewall SDK for Python trading systems and autonomous agents** (Python 3.10+ stdlib only, `dependencies = []`, MIT).
+**Embeddable Fail-Closed Pre-Trade Risk Kernel for Untrusted Strategies & AI Trading Agents** — *Never use a probabilistic model as the brake for a probabilistic model.* (Python 3.10+ stdlib only, `dependencies = []`, MIT).
 
 [简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [Security & Threat Model](./SECURITY.md) · [Changelog](./CHANGELOG.md)
 
-> **What it is**: An embeddable, deterministic **pre-trade check & snapshot-gated in-flight quota reservation engine** that sits in front of order submission (in-process or over two-role authenticated loopback HTTP). Designed under the assumption that **strategy / LLM code is untrusted**: missing inputs, caller-forged `mark_price`/`fx_rate`/`contract_multiplier`, stale/undated snapshots, corrupted configs, and concurrent bursts all fail closed. **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
+> **What it is**: A zero-dependency, deterministic **pre-trade circuit breaker & bidirectional snapshot-gated reservation engine** that runs in-process or over two-role authenticated loopback HTTP. Designed under the threat model that **strategy / LLM agent code is untrusted**: hallucinated prices, forged `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`, runaway order loops, concurrent/repeated exits, stale snapshots, and corrupted state all fail closed — leaving a hash-chained audit trail. Built for **AI/LLM trading agents**, **Prop Firm evaluations (FTMO/Topstep/Apex)**, and **multi-strategy Python desks** (Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy). **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
 
 ---
 
@@ -53,20 +53,20 @@ python examples/hyperliquid_readonly_adapter.py --self-test
 
 ---
 
-## Key Capabilities (`v2.1.0`)
+## Key Capabilities (`v2.2.0`)
 
-### 1. Snapshot-Gated In-Flight Quota Reservations & Verified `reduce_only`
+### 1. Snapshot-Gated Reservations (`ENTRY` & `REDUCE_ONLY`) + Non-Expiring Confirmed Fills
 - `context_provider()` runs **outside** the serialized state lock so slow broker I/O never blocks unrelated orders; rule evaluation + durable reservation persistence (`fsync_state=True`) execute atomically under a thread lock + timed cross-process OS file lock (Windows `msvcrt` & POSIX `fcntl`).
-- `confirm_reservation()` marks a fill as `FILLED_PENDING_SNAPSHOT` (`confirmed_at = now`) and holds the quota until an authoritative broker snapshot with `status.captured_at >= confirmed_at` arrives (preventing stale-snapshot double-spends without double-counting). Config enforces `reservation_ttl_seconds >= context_max_age_seconds` (defaults `120s` / `60s`) when live context is enabled.
-- `client_order_id` idempotency verifies a canonical SHA-256 **`request_fingerprint`** across ALL risk-relevant fields (`stop_price`, `entry_price`, `strategy_id`, `notional`, `fx_rate`, `contract_multiplier`, `config_sha256`, etc.) and re-checks `EntryPause` + `AccountCircuitBreakers` before returning `IDEMPOTENT_ALLOW`.
-- **`reduce_only=True`** orders verified against live opposite-side open positions (and non-flipping size) bypass entry caps, `entry_pause`, and circuit breakers so exits are never trapped, while fake `reduce_only` orders fail closed.
+- `confirm_reservation()` marks a fill as `FILLED_PENDING_SNAPSHOT` (`confirmed_at = now`). By default (`expire_confirmed_reservations_on_ttl=False`), confirmed fills **never silently vanish on TTL timeout** — they settle ONLY when an authoritative broker snapshot catches up (`status.captured_at >= confirmed_at`) or an operator explicitly calls `release_reservation()`, flagging `snapshot_overdue=True` and `atlas_gate_overdue_confirmed_reservations` in `/metrics` if the broker snapshot lags past TTL.
+- `client_order_id` idempotency verifies a canonical SHA-256 **`request_fingerprint`** across ALL risk-relevant fields (`stop_price`, `entry_price`, `strategy_id`, `notional`, `ccy`, `quote_ccy`, `fx_rate`, `contract_multiplier`, `config_sha256`, etc.) and re-checks `EntryPause` + `AccountCircuitBreakers` on entry replays.
+- **Hardened `reduce_only=True` exits**: verified against live opposite-side open positions **minus active/confirmed in-flight `kind="REDUCE_ONLY"` exit reservations** (blocking repeated/concurrent over-close flips across both quantity and notional), enforcing mandatory size verification (`REDUCE_ONLY_SIZE_UNVERIFIABLE_FAIL_CLOSED`), limit-exit `PriceDeviationRule`, and a dedicated exit rate limit (`max_reduce_orders_per_minute`) — while bypassing entry-only caps, `entry_pause`, and circuit breakers.
 
 ### 2. Pluggable 14-Rule Pipeline (`Rule` Protocol)
 Every rule is an independent, unit-testable class in [`atlas_risk_guard/rules.py`](./atlas_risk_guard/rules.py). Register custom rules via `PreTradeRiskGate(extra_rules=[...])` or `gate.register_rule(...)`:
 
 | # | Rule | Enforced Check | Primary Reason Codes |
 |---:|---|---|---|
-| 1 | `InputSchemaRule` | Explicit `(venue, symbol, asset_class)`, authoritative `fx_rates`/`instrument_specs` anti-spoofing, multiplier/notional cross-check | `INVALID_SYMBOL_OR_SIDE`, `FX_RATE_UNTRUSTED_OR_MISMATCH_FAIL_CLOSED`, `CONTRACT_MULTIPLIER_*`, `NOTIONAL_MULTIPLIER_MISMATCH` |
+| 1 | `InputSchemaRule` | Explicit `(venue, symbol, asset_class)`, locked `ccy`/`quote_ccy`/`fx_rates`/`instrument_specs` anti-spoofing, multiplier/notional cross-check | `INVALID_SYMBOL_OR_SIDE`, `ACCOUNT_CCY_MISMATCH_FAIL_CLOSED`, `INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED`, `FX_RATE_*`, `CONTRACT_MULTIPLIER_*` |
 | 2 | `StopLossRule` | Mandatory positive structural stop-loss & direction sanity | `STOP_PRICE_MISSING`, `STOP_DIRECTION_INVALID` |
 | 3 | `StopWidthCeilingRule` | Per-symbol / per-asset-class stop distance ceiling (`params_by` overridable) | `FINAL_STOP_DISTANCE_INVALID` |
 | 4 | `PriceDeviationRule` | Default-on (`require_reference_price=True`, `trust_request_reference_price=False`) anti-fat-finger check vs `status.reference_prices` | `PRICE_DEVIATION_EXCEEDS_LIMIT`, `REFERENCE_PRICE_MISSING_FAIL_CLOSED`, `REFERENCE_PRICE_UNTRUSTED_FAIL_CLOSED` |
@@ -101,7 +101,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 
 | Guaranteed in Code | Requires Operator Setup | Explicitly Out of Scope |
 |---|---|---|
-| Fail-Closed defaults across missing inputs, undated/stale/future-skewed (`>60s`) snapshots, negative/inverted/undirected open stops, caller-forged `mark_price`/`fx_rate`/`contract_multiplier`, and corrupted state/config | Real broker snapshot via `--context-file` (see [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) — supplies `status` only with full stop `sz` verification and `news=None`) + external macro/news feed or `--standalone-rules-only` | **Not** an exchange OMS, order router, or replacement for exchange-native reduce-only stops |
+| Fail-Closed defaults across missing inputs, undated/stale/future-skewed (`>60s`) snapshots, negative/inverted/undirected open stops, caller-forged `mark_price`/`fx_rate`/`contract_multiplier`, and corrupted state/config | Real broker snapshot via `--context-file` (see [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) — emits `status` only with `currency="USDC"` so align `base_ccy="USDC"`, full stop `sz` verification, and `news=None`) + external macro/news feed or `--standalone-rules-only` | **Not** an exchange OMS, order router, or replacement for exchange-native reduce-only stops |
 | Lock-free context fetch + serialized `evaluate + reserve` (`fsync_state=True`), snapshot-gated confirm, full-fingerprint idempotency, verified `reduce_only`, and two-role HTTP token split (`ATLAS_API_TOKEN` vs `ATLAS_OPERATOR_TOKEN`) | Distinct strong `ATLAS_API_TOKEN` & `ATLAS_OPERATOR_TOKEN`, plus TLS termination (Caddy/Nginx/Tailscale) if ever accessed off loopback | **Not** multi-host HA, fine-grained RBAC, or four-eyes approval workflow |
 | Timed cross-process locked `O_APPEND + fsync` JSONL audit log with `config_sha256`, genesis head check (`first_seq == 1`), audited operator resets, and optional `ATLAS_AUDIT_HMAC_KEY` | Out-of-band `ATLAS_AUDIT_HMAC_KEY` **plus** off-host log shipping / external anchoring of `(last_seq, head_sha256)` to detect tail truncation | **Not** a trading strategy, rolling correlation estimator, or profitability guarantee |
 
@@ -110,7 +110,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ## Testing & Benchmarks
 
 ```bash
-# Zero-dependency stdlib suite (35 tests: unit, 16-thread/4-process TOCTOU, HTTP fuzzing, 250-trial properties & audit PoC regressions)
+# Zero-dependency stdlib suite (45 tests: unit, 16-thread/4-process TOCTOU, HTTP fuzzing, 250-trial properties & dual-audit PoC regressions)
 python -m unittest discover -s tests -v
 
 # Optional dev extras (Hypothesis property tests + >=85% coverage gate)

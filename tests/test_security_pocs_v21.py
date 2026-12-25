@@ -71,7 +71,7 @@ class TestSecurityPocsV21(unittest.TestCase):
                 config=GateConfig.standalone_rules_only(max_price_deviation_pct=0.0, enable_reservations=False),
                 fsync_audit=False,
             )
-            # Opus PoC #1: notional=50,000, equity=1,000 with tiny fx_rate=0.0001 MUST NOT pass!
+            # Audit-R1 PoC #1: notional=50,000, equity=1,000 with tiny fx_rate=0.0001 MUST NOT pass!
             r_spoof = gate.evaluate({
                 "symbol": "BTC", "side": "LONG", "entry_price": 100.0, "stop_price": 99.0,
                 "notional": 50000.0, "equity": 1000.0, "fx_rate": 0.0001, "open_positions": [],
@@ -122,12 +122,12 @@ class TestSecurityPocsV21(unittest.TestCase):
                 "entry_price": 999999.0, "stop_price": 990000.0,
                 "notional": 100.0, "equity": 1000.0, "open_positions": [],
             }
-            # Opus PoC #2a: omitting mark_price -> DENIED!
+            # Audit-R1 PoC #2a: omitting mark_price -> DENIED!
             r_missing = gate.evaluate(base)
             self.assertFalse(r_missing["allow"])
             self.assertIn("REFERENCE_PRICE_MISSING_FAIL_CLOSED", r_missing["blocked_by"])
 
-            # Opus PoC #2b: LLM forges mark_price == entry_price -> DENIED!
+            # Audit-R1 PoC #2b: LLM forges mark_price == entry_price -> DENIED!
             r_forged = gate.evaluate({**base, "mark_price": 999999.0})
             self.assertFalse(r_forged["allow"])
             self.assertIn("REFERENCE_PRICE_UNTRUSTED_FAIL_CLOSED", r_forged["blocked_by"])
@@ -267,7 +267,7 @@ class TestSecurityPocsV21(unittest.TestCase):
                 fsync_audit=False,
             )
 
-            # DSH PoC #1: Order A allowed -> confirm_reservation(A) -> Order B arrives while snapshot STILL stale (t0 < t1)!
+            # Audit-R1 PoC #5: Order A allowed -> confirm_reservation(A) -> Order B arrives while snapshot STILL stale (t0 < t1)!
             r_a = gate.evaluate({
                 "account_id": "a1", "client_order_id": "ord-A", "symbol": "BTC", "side": "LONG",
                 "entry_price": 100.0, "stop_price": 99.0, "notional": 100.0,
@@ -320,12 +320,12 @@ class TestSecurityPocsV21(unittest.TestCase):
             }
             self.assertTrue(gate.evaluate(order)["allow"])
 
-            # DSH PoC #2a: Replay same client_order_id with 10% wide stop_price=90 -> MUST CONFLICT, NOT IDEMPOTENT_ALLOW!
+            # Audit-R1 PoC #6a: Replay same client_order_id with 10% wide stop_price=90 -> MUST CONFLICT, NOT IDEMPOTENT_ALLOW!
             r_wide = gate.evaluate({**order, "stop_price": 90.0})
             self.assertFalse(r_wide["allow"])
             self.assertIn("DUPLICATE_CLIENT_ORDER_ID_CONFLICT", r_wide["blocked_by"])
 
-            # DSH PoC #2b: Replay same client_order_id from different strategy_id -> MUST CONFLICT!
+            # Audit-R1 PoC #6b: Replay same client_order_id from different strategy_id -> MUST CONFLICT!
             r_strat = gate.evaluate({**order, "strategy_id": "strat-B"})
             self.assertFalse(r_strat["allow"])
             self.assertIn("DUPLICATE_CLIENT_ORDER_ID_CONFLICT", r_strat["blocked_by"])
@@ -363,7 +363,7 @@ class TestSecurityPocsV21(unittest.TestCase):
             self.assertFalse(r_blocked["allow"])
             self.assertIn("CONSECUTIVE_LOSS_COOLDOWN_ACTIVE", r_blocked["blocked_by"])
 
-            # DSH PoC #4: 2 hours later (after 30m cooldown expired) -> MUST AUTO-RECOVER TO ALLOW!
+            # Audit-R1 PoC #7: 2 hours later (after 30m cooldown expired) -> MUST AUTO-RECOVER TO ALLOW!
             r_recovered = gate.evaluate(order, now=t0 + timedelta(hours=2))
             self.assertTrue(r_recovered["allow"], r_recovered)
             self.assertEqual(r_recovered["decision"], "ALLOW")

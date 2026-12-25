@@ -1,14 +1,14 @@
-# Security Policy & Threat Model (`v2.1.0`)
+# Security Policy & Threat Model (`v2.2.0`)
 
 ## Trust Assumptions
 - **Strategy / AI agent code is treated as untrusted**: callers cannot:
   - downgrade `enforce` to `shadow` (`allow_request_mode_override=False`),
   - weaken `step_size` / `min_notional` (strict non-weakening max),
-  - shrink exposure via tiny `fx_rate` or `contract_multiplier` (`trust_request_fx_and_multiplier=False`),
-  - rubber-stamp hallucinated entry prices with forged `mark_price` (`require_reference_price=True`, `trust_request_reference_price=False`),
+  - shrink exposure via tiny `fx_rate`, `contract_multiplier`, spoofed account `ccy`, or foreign `quote_ccy` on unspecified instruments (`trust_request_fx_and_multiplier=False`),
+  - rubber-stamp hallucinated entry or limit-exit prices with forged `mark_price` (`require_reference_price=True`, `trust_request_reference_price=False`),
   - spoof `open_positions` or `equity` when a `context_provider` is attached,
   - bypass rules by replaying a `client_order_id` with wider stops or a different `strategy_id` (full SHA-256 `request_fingerprint`),
-  - bypass entry caps/halts by stamping `reduce_only=True` on an opening order (verified against live opposite-side positions),
+  - bypass entry caps/halts by stamping `reduce_only=True` on an opening order or over-closing/flipping a position via repeated/concurrent `reduce_only` orders (`kind="REDUCE_ONLY"` exit reservations + mandatory size verification + exit rate limit),
   - unlock latched daily/drawdown halts or active cooldowns by injecting positive `pnl_pct` or calling operator endpoints with a trader token.
 - **Zero cloud custody**: `atlas-risk-guard` has zero runtime dependencies (`dependencies = []`) and never touches broker signing or withdrawal keys.
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas-risk-guard"
-version = "2.1.0"
+version = "2.2.0"
 description = "Zero-dependency Fail-Closed local Pre-Trade Risk Guard SDK with atomic in-flight quota reservations, account circuit breakers, anti-fat-finger rules, and append-only audit chains"
 readme = "README.md"
 license = {text = "MIT"}

@@ -1,4 +1,4 @@
-# Architecture (`atlas-risk-guard v2.1.0`)
+# Architecture (`atlas-risk-guard v2.2.0`)
 
 ## Module Layout
 
@@ -43,7 +43,8 @@ Caller -> evaluate(order)
 ```
 
 Lifecycle transitions:
-- **Order filled**: OMS/operator (`ATLAS_OPERATOR_TOKEN`) calls `confirm_reservation(id)` -> marks `FILLED_PENDING_SNAPSHOT` (`confirmed_at = now`). Quota stays reserved until the broker snapshot catches up (`status.captured_at >= confirmed_at`), preventing stale-snapshot double-spends without double-counting once the position appears.
+- **Order filled**: OMS/operator (`ATLAS_OPERATOR_TOKEN`) calls `confirm_reservation(id)` -> marks `FILLED_PENDING_SNAPSHOT` (`confirmed_at = now`). By default (`expire_confirmed_reservations_on_ttl=False`), confirmed fills NEVER silently expire on TTL timeout — quota stays held until the broker snapshot catches up (`status.captured_at >= confirmed_at`) or an operator explicitly calls `release_reservation()`, surfacing `snapshot_overdue=True` and `atlas_gate_overdue_confirmed_reservations` in `/metrics` if the snapshot lags past TTL.
+- **Verified `reduce_only` exit**: reserves `kind="REDUCE_ONLY"` exit quota (both `quantity` and `notional_base`, deducted from remaining closable open size on subsequent sequential/concurrent exits, without consuming entry slots or entry leverage), enforces mandatory size verification, limit-exit `PriceDeviationRule`, and a dedicated exit rate limit (`max_reduce_orders_per_minute`).
 - **Order rejected/cancelled**: OMS/operator (`ATLAS_OPERATOR_TOKEN`) calls `release_reservation(id)` -> frees `ACTIVE` quota immediately. (In-process `@atlas_guard(gate=...)` automatically rolls back if the wrapped broker function raises.)
 - **Caller crash**: `ACTIVE` reservation auto-expires cleanly after `reservation_ttl_seconds` (validated `>= context_max_age_seconds` when live context is enabled).
 

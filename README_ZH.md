@@ -1,10 +1,10 @@
-# Atlas Risk Guard (`v2.1.0`)
+# Atlas Risk Guard (`v2.2.0`)
 
-**零第三方运行时依赖的 Fail-Closed 本地交易前风控防火墙 SDK**（Python 3.10+ 标准库，MIT 协议）。
+**面向“不可信策略与 AI 交易 Agent”的零依赖、确定性发单前断路器内核**——*绝不用概率模型给概率模型当刹车*（Python 3.10+ 标准库，MIT 协议）。
 
 [English](./README.md) · [架构设计](./ARCHITECTURE.md) · [安全与威胁模型](./SECURITY.md) · [更新日志](./CHANGELOG.md)
 
-> **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前风控检查点与快照闭环在途额度预占引擎**。按**“策略 / LLM 代码本身不可信”**的前提设计：缺输入、伪造 `mark_price`/`fx_rate`/`contract_multiplier`、缺时间戳、快照过期、配置损坏、并发抢跑一律默认拒单。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
+> **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前断路器与双向快照闭环预占内核**。按**“策略 / LLM Agent 代码本身不可信”**的前提设计：幻觉价格、伪造 `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`、死循环刷单、重复/并发平仓反手、快照过期或状态损坏一律默认拒单，并留存防篡改哈希审计链。适用于 **AI/LLM 交易 Agent**、**Prop Firm 自营考核（FTMO/Topstep/Apex）** 及 **多策略 Python 实盘小团队**（Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy）。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
 
 ---
 
@@ -45,22 +45,22 @@ if verdict["allow"]:
 
 ---
 
-## `v2.1.0` 核心能力
+## `v2.2.0` 核心能力
 
-1. **快照闭环预占 + 全字段指纹幂等 + 核验型 `reduce_only`**：
+1. **双向快照闭环预占（开仓 `ENTRY` + 平仓 `REDUCE_ONLY`）+ 确认成交永不静默过期**：
    - `context_provider()` 在锁外执行避免慢 I/O 阻塞；评估与 `fsync=True` 预占在串行锁内原子完成（通过 16 线程 & 4 进程并发 TOCTOU 压力测试）。
-   - `confirm_reservation()` 将预占转为 `FILLED_PENDING_SNAPSHOT`，仅在权威快照 `status.captured_at >= confirmed_at` 追平后自动释放，且配置强制 `reservation_ttl_seconds >= context_max_age_seconds`（默认 `120s` / `60s`）。
-   - `client_order_id` 校验全量风控参数 SHA-256 指纹（含 `stop_price`、`entry_price`、`strategy_id`、`config_sha256`），且重放前仍重检暂停开关与熔断状态。
-   - `reduce_only=True` 须通过反向实盘持仓与不反手规模核验，通过后跳过开仓上限、暂停与熔断，防止平仓止损被锁死，同时彻底阻断伪造 `reduce_only` 绕过。
+   - `confirm_reservation()` 将预占转为 `FILLED_PENDING_SNAPSHOT`；默认 `expire_confirmed_reservations_on_ttl=False`，已确认成交**绝不因 TTL 到期静默清零**，仅在权威快照 `status.captured_at >= confirmed_at` 追平或运维显式释放后结清，超时则在 `/health` 与 `/metrics` 暴露 `atlas_gate_overdue_confirmed_reservations` 告警。
+   - `client_order_id` 校验全量风控参数 SHA-256 指纹（含 `stop_price`、`entry_price`、`strategy_id`、`ccy`/`quote_ccy`、`config_sha256`），开仓重放前仍重检暂停开关与熔断状态。
+   - **`reduce_only=True` 退出单完整闭环**：同样落盘 `kind="REDUCE_ONLY"` 在途退出预占并在核验时扣减剩余可平数量与名义金额（防重复或并发平仓反手开裸仓），强制规模必检（`REDUCE_ONLY_SIZE_UNVERIFIABLE_FAIL_CLOSED`）、限价退出单执行价格偏离保护与独立频控（`max_reduce_orders_per_minute`），同时跳过开仓上限、暂停与熔断。
 2. **双角色 Token 权限分离 + 防自解锁熔断**：
    - `ATLAS_API_TOKEN`（交易端/只读）与 `ATLAS_OPERATOR_TOKEN`（OMS/运维端：`confirm`/`release`/`outcome`/`reset`）强制分离；相同则拒绝启动，未配置运维 Token 则写端点默认 403。
    - 网关直接基于可配置交易日时区与切日时间（如国内期货 21:00 夜盘切日）的 `day_start_equity` 计算日内亏损；日内亏损与 HWM 回撤一旦触发即显式锁存，正 `pnl_pct` 永不能解锁；连亏冷却到期自动恢复；回撤锁存须通过写审计链的 `atlas-account-reset` 人工解除。
-3. **防伪造汇率 / 合约乘数 / 参考价与完整亏损模型**：
-   - `fx_rates` 与 `instrument_specs` 权威驱动（默认 `trust_request_fx_and_multiplier=False`），传入 `fx_rate=0.0001` 等缩水参数直接拒单。
+3. **防伪造币种 / 汇率 / 合约乘数 / 参考价与完整亏损模型**：
+   - 账户本位币 `ccy` 由权威配置/快照锁定（禁止调用方传 `ccy` 坍缩汇率为 `1.0`）；非本位币 `quote_ccy` 必须在权威 `instrument_specs` 中声明，否则直接拒单（`INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED`），彻底堵死借合法汇率表缩小杠杆的绕过路径；`_live_equity` 优先汇总净值并严格匹配本位币。
    - 防乌龙指默认开启（`require_reference_price=True`、`trust_request_reference_price=False`），缺参考价或无权威报价源时自报 `mark_price` 一律 Fail-Closed。
    - 显式 `InstrumentId(venue, symbol, asset_class)` 保留 `.SS`/`.SZ`/`.HK`，零内置私有板块表。
 4. **诚实的零密钥链上对账示例**：
-   - [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) 核验止损触发单累计 `sz >= 99.9%` 覆盖整仓，并显式输出 `news: None`（绝不伪造新鲜新闻时间戳）。
+   - [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) 核验止损触发单累计 `sz >= 99.9%` 覆盖整仓，显式输出 `news: None`（绝不伪造新鲜新闻时间戳）；其账户币种为 `"USDC"`，配合使用时请将配置 `base_ccy` 对齐为 `"USDC"`。
 
 ---
 
@@ -77,7 +77,7 @@ if verdict["allow"]:
 ## 测试与压测
 
 ```bash
-python -m unittest discover -s tests -v              # 35 项零依赖单测 + 并发 TOCTOU + HTTP Fuzz + 审计 PoC 回归
+python -m unittest discover -s tests -v              # 45 项零依赖单测 + 并发 TOCTOU + HTTP Fuzz + 双轮审计 PoC 回归
 python examples/benchmark_gate.py                   # 本机延迟与吞吐实测
 ```
 
