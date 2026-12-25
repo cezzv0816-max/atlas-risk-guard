@@ -118,6 +118,129 @@ def check_open_position_stop(
     return True, "ok"
 
 
+def _row_direction(row: dict[str, Any]) -> str:
+    raw_dir = str(row.get("direction") or row.get("side") or "").strip().upper()
+    if raw_dir in ("LONG", "BUY"):
+        return "LONG"
+    if raw_dir in ("SHORT", "SELL"):
+        return "SHORT"
+    sq = to_finite_float(row.get("signed_quantity"))
+    if sq is not None and sq > 0:
+        return "LONG"
+    if sq is not None and sq < 0:
+        return "SHORT"
+    return ""
+
+
+def verify_reduce_only_order(ctx: EvaluationContext) -> list[RiskCheck]:
+    """Verify a `reduce_only=True` order genuinely reduces an existing opposite-side open position.
+
+    Prevents an untrusted strategy from stamping `reduce_only=True` on a brand-new leveraged
+    position to bypass exposure/breaker rules, while ensuring legitimate stop-outs and closing
+    orders are never trapped by entry_pause, slot caps, or circuit breakers.
+    """
+    cfg = ctx.config
+    checks: list[RiskCheck] = []
+    checks.extend(InputSchemaRule().evaluate(ctx))
+    if any(not c.passed for c in checks):
+        return checks
+
+    # Check status freshness if live context is attached
+    if ctx.has_context_provider and cfg.require_live_context and cfg.context_max_age_seconds > 0:
+        if ctx.status_age_s is None:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "ACCOUNT_CONTEXT_TIMESTAMP_MISSING_FAIL_CLOSED",
+                "Fail-Closed: authoritative status timestamp missing for reduce_only verification",
+            ))
+            return checks
+        if ctx.status_age_s > cfg.context_max_age_seconds:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "ACCOUNT_CONTEXT_STALE_FAIL_CLOSED",
+                "Fail-Closed: authoritative status snapshot stale for reduce_only verification",
+            ))
+            return checks
+
+    if ctx.live_positions is None:
+        checks.append(RiskCheck(
+            "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_POSITION_STATE_MISSING_FAIL_CLOSED",
+            "Fail-Closed: open_positions state required to verify reduce_only order",
+        ))
+        return checks
+
+    lookup_set = set(ctx.instrument.lookup_keys())
+    required_open_dir = "SHORT" if ctx.side == "LONG" else "LONG"
+    status_fx = ctx.status.get("fx_rates") if isinstance(ctx.status, dict) else None
+    open_opp_notional = 0.0
+    open_opp_qty = 0.0
+    has_opp_qty = True
+    matched_count = 0
+
+    for row in ctx.live_positions:
+        row_keys = set(_row_instrument_keys(row))
+        if not (row_keys & lookup_set):
+            continue
+        rdir = _row_direction(row)
+        if not rdir:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_POSITION_DIRECTION_UNKNOWN",
+                f"Fail-Closed: open position for {ctx.instrument.canonical_key} missing direction/signed_quantity",
+            ))
+            return checks
+        if rdir != required_open_dir:
+            continue
+        matched_count += 1
+        pn, ok_n = position_notional_base(row, cfg=cfg, status_fx_rates=status_fx, account_ccy=ctx.ccy)
+        if ok_n:
+            open_opp_notional += pn
+        sq = to_finite_float(row.get("signed_quantity") if row.get("signed_quantity") is not None else row.get("quantity"))
+        if sq is not None and abs(sq) > 0:
+            open_opp_qty += abs(sq)
+        else:
+            has_opp_qty = False
+
+    if matched_count == 0:
+        checks.append(RiskCheck(
+            "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_NO_MATCHING_POSITION",
+            f"Fail-Closed: no open {required_open_dir} position found for {ctx.instrument.canonical_key} to reduce",
+            {"instrument": ctx.instrument.canonical_key, "order_side": ctx.side, "required_open_direction": required_open_dir},
+        ))
+        return checks
+
+    order_notional = ctx.loss_calc.effective_notional_base if ctx.loss_calc is not None else None
+    if order_notional is None or order_notional <= 0:
+        if ctx.quantity is None or ctx.quantity <= 0:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_SIZE_MISSING_FAIL_CLOSED",
+                "Fail-Closed: positive notional or quantity required to verify reduce_only size does not flip exposure",
+            ))
+            return checks
+
+    if ctx.quantity is not None and ctx.quantity > 0 and has_opp_qty and open_opp_qty > 0:
+        if abs(ctx.quantity) > open_opp_qty * (1.0 + 1e-6):
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
+                f"Fail-Closed: reduce_only quantity {abs(ctx.quantity)} exceeds open {required_open_dir} quantity {open_opp_qty}",
+                {"order_qty": abs(ctx.quantity), "open_qty": open_opp_qty},
+            ))
+            return checks
+    elif order_notional is not None and open_opp_notional > 0:
+        if order_notional > open_opp_notional * (1.0 + 1e-6):
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
+                f"Fail-Closed: reduce_only notional {order_notional:.2f} exceeds open {required_open_dir} notional {open_opp_notional:.2f}",
+                {"order_notional_base": round(order_notional, 4), "open_notional_base": round(open_opp_notional, 4)},
+            ))
+            return checks
+
+    checks.append(RiskCheck(
+        "REDUCE_ONLY_VERIFY", True, "REDUCE_ONLY_VERIFIED",
+        f"verified closing/de-risking order against {required_open_dir} {ctx.instrument.canonical_key} "
+        f"(entry-only caps, entry_pause & circuit breakers bypassed)",
+        {"matched_positions": matched_count, "open_notional_base": round(open_opp_notional, 4)},
+    ))
+    return checks
+
+
 def _row_instrument_keys(row: dict[str, Any]) -> tuple[str, ...]:
     sym = normalize_symbol(row.get("pair") or row.get("symbol"), preserve_exchange_suffix=True)
     venue = str(row.get("venue") or row.get("exchange") or "").strip().upper()

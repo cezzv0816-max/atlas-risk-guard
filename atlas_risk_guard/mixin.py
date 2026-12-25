@@ -1,9 +1,22 @@
-"""Defensive strategy integration hooks: Freqtrade `AtlasGuardMixin` & `@atlas_guard` decorator (v2.0)."""
+"""Defensive strategy integration hooks: Freqtrade `AtlasGuardMixin` & `@atlas_guard` decorator (v2.1).
+
+Reservation lifecycle behavior:
+  - Both `AtlasGuardMixin` and `@atlas_guard` generate a unique `client_order_id` when the caller
+    does not supply one, and expose `last_atlas_verdict` / `last_atlas_reservation_id` so the
+    caller/OMS can confirm (`FILLED_PENDING_SNAPSHOT`) or release the reservation cleanly.
+  - `@atlas_guard(gate=local_gate)` supports direct in-process decoration (zero HTTP overhead)
+    and automatically calls `gate.release_reservation(...)` if the wrapped broker call raises an
+    exception (order submission failed before reaching the exchange).
+  - Over HTTP with split trader/operator tokens, strategies hold only `ATLAS_API_TOKEN` (cannot
+    self-release reservations); an independent OMS/reconciler holding `ATLAS_OPERATOR_TOKEN`
+    confirms fills or releases rejected orders.
+"""
 from __future__ import annotations
 
 import functools
 import inspect
 import logging
+import secrets
 from typing import Any, Callable
 
 from .client import AtlasGuardClient, RiskGateDenied
@@ -92,12 +105,18 @@ class AtlasGuardMixin:
         """Override when calling a standalone server without `--context-file`."""
         return None
 
+    def atlas_resolve_mark_price(self, pair: str, rate: float) -> float | None:
+        """Optional override; authoritative `status.reference_prices` on server always takes precedence."""
+        return None
+
     def _atlas_enforce_entry_gate(self, *, pair: str, amount: float, rate: float, side: str) -> bool:
         norm_side = "SHORT" if str(side or "").strip().lower() in ("short", "sell") else "LONG"
         stop_price = self.atlas_resolve_stop_price(pair, norm_side, float(rate))
         notional = abs(float(amount) * float(rate))
         equity = self._atlas_resolve_equity()
         open_positions = self.atlas_resolve_open_positions()
+        mark_price = self.atlas_resolve_mark_price(pair, float(rate))
+        coid = "ft_" + secrets.token_hex(8)
         verdict = self._atlas_client().check(
             symbol=pair,
             venue=self.atlas_guard_venue,
@@ -105,11 +124,16 @@ class AtlasGuardMixin:
             side=norm_side,
             entry_price=float(rate),
             stop_price=float(stop_price),
+            mark_price=mark_price,
             notional=notional,
             equity=equity,
+            client_order_id=coid,
             open_positions=open_positions,
         )
         self.last_atlas_verdict = verdict
+        self.last_atlas_client_order_id = coid
+        resv = verdict.get("reservation")
+        self.last_atlas_reservation_id = resv.get("reservation_id") if isinstance(resv, dict) else None
         if not verdict.get("allow", False):
             _LOG.warning(
                 "ATLAS_GUARD_DENY pair=%s side=%s decision=%s blocked_by=%s",
@@ -141,25 +165,33 @@ class AtlasGuardMixin:
 def atlas_guard(
     url: str = "http://127.0.0.1:8899",
     *,
+    gate: Any = None,
     timeout: float = 1.0,
     fail_closed: bool = True,
     account_id: str = "default",
     strategy_id: str | None = None,
     mode: str | None = None,
     api_token: str | None = None,
+    operator_token: str | None = None,
     raise_on_deny: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Decorator enforcing Atlas Pre-Trade Risk Gate before running any Python order function."""
+    """Decorator enforcing Atlas Pre-Trade Risk Gate before running any Python order function.
+
+    Pass `gate=<PreTradeRiskGate>` for zero-socket in-process execution with automatic
+    reservation release if the wrapped order submission raises an exception.
+    """
     def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(fn)
-        client = AtlasGuardClient(
+        eff_strat = strategy_id or fn.__name__
+        client = None if gate is not None else AtlasGuardClient(
             base_url=url,
             timeout=timeout,
             fail_closed=fail_closed,
             account_id=account_id,
-            strategy_id=strategy_id or fn.__name__,
+            strategy_id=eff_strat,
             mode=mode,
             api_token=api_token,
+            operator_token=operator_token,
         )
 
         @functools.wraps(fn)
@@ -179,33 +211,84 @@ def atlas_guard(
             equity = params.get("equity")
             if equity is None:
                 equity = params.get("equity_usdt")
+            coid = str(params["client_order_id"]) if params.get("client_order_id") else ("ag_" + secrets.token_hex(8))
+            reduce_only = bool(params.get("reduce_only", False))
 
-            verdict = client.check(
-                symbol=str(symbol),
-                venue=str(params["venue"]) if params.get("venue") else None,
-                asset_class=str(params["asset_class"]) if params.get("asset_class") else None,
-                side=str(side),
-                entry_price=float(entry) if entry is not None else 0.0,
-                stop_price=float(stop) if stop is not None else 0.0,
-                notional=float(notional) if notional is not None else None,
-                equity=float(equity) if equity is not None else None,
-                quantity=float(params["quantity"]) if params.get("quantity") is not None else None,
-                contract_multiplier=float(params["contract_multiplier"]) if params.get("contract_multiplier") is not None else None,
-                fx_rate=float(params["fx_rate"]) if params.get("fx_rate") is not None else None,
-                ccy=str(params["ccy"]) if params.get("ccy") else None,
-                mark_price=float(params["mark_price"]) if params.get("mark_price") is not None else None,
-                min_notional=float(params["min_notional"]) if params.get("min_notional") is not None else None,
-                step_size=float(params["step_size"]) if params.get("step_size") is not None else None,
-                client_order_id=str(params["client_order_id"]) if params.get("client_order_id") else None,
-                open_positions=params.get("open_positions") if isinstance(params.get("open_positions"), list) else None,
-            )
+            if gate is not None:
+                payload: dict[str, Any] = {
+                    "account_id": account_id,
+                    "strategy_id": eff_strat,
+                    "client_order_id": coid,
+                    "reduce_only": reduce_only,
+                    "symbol": str(symbol),
+                    "side": str(side),
+                    "entry_price": float(entry) if entry is not None else 0.0,
+                    "stop_price": float(stop) if stop is not None else 0.0,
+                }
+                for key in (
+                    "venue", "asset_class", "quantity", "contract_multiplier",
+                    "fx_rate", "ccy", "quote_ccy", "mark_price", "min_notional",
+                    "step_size", "open_positions",
+                ):
+                    if params.get(key) is not None:
+                        payload[key] = params[key]
+                if notional is not None:
+                    payload["notional"] = float(notional)
+                if equity is not None:
+                    payload["equity"] = float(equity)
+                if mode is not None:
+                    payload["mode"] = mode
+                verdict = gate.evaluate(payload)
+            else:
+                assert client is not None
+                verdict = client.check(
+                    symbol=str(symbol),
+                    venue=str(params["venue"]) if params.get("venue") else None,
+                    asset_class=str(params["asset_class"]) if params.get("asset_class") else None,
+                    side=str(side),
+                    entry_price=float(entry) if entry is not None else 0.0,
+                    stop_price=float(stop) if stop is not None else 0.0,
+                    notional=float(notional) if notional is not None else None,
+                    equity=float(equity) if equity is not None else None,
+                    quantity=float(params["quantity"]) if params.get("quantity") is not None else None,
+                    contract_multiplier=float(params["contract_multiplier"]) if params.get("contract_multiplier") is not None else None,
+                    fx_rate=float(params["fx_rate"]) if params.get("fx_rate") is not None else None,
+                    ccy=str(params["ccy"]) if params.get("ccy") else None,
+                    mark_price=float(params["mark_price"]) if params.get("mark_price") is not None else None,
+                    min_notional=float(params["min_notional"]) if params.get("min_notional") is not None else None,
+                    step_size=float(params["step_size"]) if params.get("step_size") is not None else None,
+                    client_order_id=coid,
+                    reduce_only=reduce_only,
+                    open_positions=params.get("open_positions") if isinstance(params.get("open_positions"), list) else None,
+                )
+
+            _wrapper.last_verdict = verdict  # type: ignore[attr-defined]
+            resv = verdict.get("reservation")
+            resv_id = resv.get("reservation_id") if isinstance(resv, dict) else None
+            _wrapper.last_reservation_id = resv_id  # type: ignore[attr-defined]
+
             if not verdict.get("allow", False):
                 if raise_on_deny:
                     raise RiskGateDenied(verdict)
                 return {"executed": False, "atlas_verdict": verdict}
-            return fn(*args, **kwargs)
+
+            try:
+                return fn(*args, **kwargs)
+            except BaseException:
+                # Roll back reservation if order submission raised before reaching the exchange!
+                if resv_id:
+                    try:
+                        if gate is not None:
+                            gate.release_reservation(resv_id, account_id=account_id)
+                        elif client is not None and client.operator_token:
+                            client.release_reservation(resv_id, account_id=account_id)
+                    except Exception:
+                        pass
+                raise
 
         _wrapper.atlas_client = client  # type: ignore[attr-defined]
+        _wrapper.last_verdict = None  # type: ignore[attr-defined]
+        _wrapper.last_reservation_id = None  # type: ignore[attr-defined]
         return _wrapper
 
     return _decorator

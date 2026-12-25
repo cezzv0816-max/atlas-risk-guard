@@ -32,6 +32,7 @@ class AtlasGuardClient:
         strategy_id: str = "default",
         mode: str | None = None,
         api_token: str | None = None,
+        operator_token: str | None = None,
     ):
         url = base_url or os.environ.get("ATLAS_URL", "http://127.0.0.1:8899")
         self.base_url = url.rstrip("/")
@@ -42,6 +43,8 @@ class AtlasGuardClient:
         self.mode = mode
         tok = api_token if api_token is not None else os.environ.get("ATLAS_API_TOKEN")
         self.api_token = tok.strip() if isinstance(tok, str) and tok.strip() else None
+        op_tok = operator_token if operator_token is not None else os.environ.get("ATLAS_OPERATOR_TOKEN")
+        self.operator_token = op_tok.strip() if isinstance(op_tok, str) and op_tok.strip() else None
 
     def _headers(self, *, json_body: bool = False) -> dict[str, str]:
         hdrs = {"Accept": "application/json"}
@@ -130,6 +133,7 @@ class AtlasGuardClient:
         min_notional: float | None = None,
         step_size: float | None = None,
         client_order_id: str | None = None,
+        reduce_only: bool = False,
         account_id: str | None = None,
         strategy_id: str | None = None,
         mode: str | None = None,
@@ -159,6 +163,7 @@ class AtlasGuardClient:
             "min_notional": min_notional,
             "step_size": step_size,
             "client_order_id": client_order_id,
+            "reduce_only": True if reduce_only else None,
             "mode": mode or self.mode,
             "open_positions": open_positions,
         }
