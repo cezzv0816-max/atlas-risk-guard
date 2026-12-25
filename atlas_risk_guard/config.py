@@ -8,7 +8,7 @@ from typing import Any
 
 from .models import VALID_MODES, canonical_sha256, normalize_symbol, to_finite_float
 
-RULE_VERSION = "atlas-pretrade-v2.1"
+RULE_VERSION = "atlas-pretrade-v2.2"
 
 
 @dataclass
@@ -58,6 +58,7 @@ class GateConfig:
     sector_map: dict[str, str] = field(default_factory=dict)
     reservation_ttl_seconds: float = 120.0   # must be >= context_max_age_seconds when live context enabled
     enable_reservations: bool = True
+    expire_confirmed_reservations_on_ttl: bool = False  # False -> confirmed fills stay held until broker snapshot catches up or operator releases
     fsync_state: bool = True                 # durable fsync on reservation & account-risk state writes
 
     # Anti-fat-finger & anti-runaway AI agent guards
@@ -66,6 +67,7 @@ class GateConfig:
     max_single_order_notional: float | None = None  # optional absolute cap in account base ccy
     max_single_order_equity_ratio: float = 1.5      # single order <= 1.5x equity
     max_orders_per_minute: int = 12          # per (account_id, strategy_id) sliding window; 0 disables
+    max_reduce_orders_per_minute: int | None = None  # optional separate cap for reduce_only exits; None -> max_orders_per_minute
 
     # Account-level circuit breakers & trading-day calendar
     max_daily_loss_pct: float = 3.0          # latch daily halt once daily loss >= 3.0% (<=0 disables)
@@ -117,12 +119,14 @@ class GateConfig:
         "sector_map",
         "reservation_ttl_seconds",
         "enable_reservations",
+        "expire_confirmed_reservations_on_ttl",
         "fsync_state",
         "max_price_deviation_pct",
         "require_reference_price",
         "max_single_order_notional",
         "max_single_order_equity_ratio",
         "max_orders_per_minute",
+        "max_reduce_orders_per_minute",
         "max_daily_loss_pct",
         "max_drawdown_pct",
         "max_consecutive_losses",
@@ -251,12 +255,14 @@ class GateConfig:
             "sector_map": dict(sorted(self.sector_map.items())),
             "reservation_ttl_seconds": self.reservation_ttl_seconds,
             "enable_reservations": self.enable_reservations,
+            "expire_confirmed_reservations_on_ttl": self.expire_confirmed_reservations_on_ttl,
             "fsync_state": self.fsync_state,
             "max_price_deviation_pct": self.max_price_deviation_pct,
             "require_reference_price": self.require_reference_price,
             "max_single_order_notional": self.max_single_order_notional,
             "max_single_order_equity_ratio": self.max_single_order_equity_ratio,
             "max_orders_per_minute": self.max_orders_per_minute,
+            "max_reduce_orders_per_minute": self.max_reduce_orders_per_minute,
             "max_daily_loss_pct": self.max_daily_loss_pct,
             "max_drawdown_pct": self.max_drawdown_pct,
             "max_consecutive_losses": self.max_consecutive_losses,
@@ -331,6 +337,10 @@ class GateConfig:
             ival = getattr(self, attr)
             if isinstance(ival, bool) or not isinstance(ival, int) or ival < 0:
                 raise ValueError(f"{attr} must be an int >= 0")
+        if self.max_reduce_orders_per_minute is not None:
+            rval = self.max_reduce_orders_per_minute
+            if isinstance(rval, bool) or not isinstance(rval, int) or rval < 0:
+                raise ValueError("max_reduce_orders_per_minute must be an int >= 0 when set")
         for mapping_name in ("asset_class_max_stop_pct", "symbol_max_stop_pct", "fx_rates"):
             mapping = getattr(self, mapping_name)
             if not isinstance(mapping, dict):
@@ -499,6 +509,7 @@ class GateConfig:
             raise ValueError("params_by must be a JSON object")
 
         raw_max_single = raw.get("max_single_order_notional")
+        raw_max_reduce_rpm = raw.get("max_reduce_orders_per_minute")
         cfg = cls(
             mode=str(raw.get("mode", "enforce")).strip().lower(),
             allow_request_mode_override=bool(raw.get("allow_request_mode_override", False)),
@@ -532,12 +543,14 @@ class GateConfig:
             sector_map=sector_map,
             reservation_ttl_seconds=float(raw.get("reservation_ttl_seconds", 120.0)),
             enable_reservations=bool(raw.get("enable_reservations", True)),
+            expire_confirmed_reservations_on_ttl=bool(raw.get("expire_confirmed_reservations_on_ttl", False)),
             fsync_state=bool(raw.get("fsync_state", True)),
             max_price_deviation_pct=float(raw.get("max_price_deviation_pct", 3.0)),
             require_reference_price=bool(raw.get("require_reference_price", True)),
             max_single_order_notional=float(raw_max_single) if raw_max_single is not None else None,
             max_single_order_equity_ratio=float(raw.get("max_single_order_equity_ratio", 1.5)),
             max_orders_per_minute=int(raw.get("max_orders_per_minute", 12)),
+            max_reduce_orders_per_minute=int(raw_max_reduce_rpm) if raw_max_reduce_rpm is not None else None,
             max_daily_loss_pct=float(raw.get("max_daily_loss_pct", 3.0)),
             max_drawdown_pct=float(raw.get("max_drawdown_pct", 10.0)),
             max_consecutive_losses=int(raw.get("max_consecutive_losses", 5)),

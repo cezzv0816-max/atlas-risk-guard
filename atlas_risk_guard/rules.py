@@ -135,15 +135,43 @@ def _row_direction(row: dict[str, Any]) -> str:
 def verify_reduce_only_order(ctx: EvaluationContext) -> list[RiskCheck]:
     """Verify a `reduce_only=True` order genuinely reduces an existing opposite-side open position.
 
-    Prevents an untrusted strategy from stamping `reduce_only=True` on a brand-new leveraged
-    position to bypass exposure/breaker rules, while ensuring legitimate stop-outs and closing
-    orders are never trapped by entry_pause, slot caps, or circuit breakers.
+    Hardened invariants (v2.2):
+      - Aggregates & deducts all active/confirmed in-flight `kind="REDUCE_ONLY"` reservations so
+        sequential or concurrent exits can NEVER over-close and flip exposure.
+      - Enforces mandatory size verification (at least one of quantity or notional MUST be
+        verifiable against the open position; otherwise `REDUCE_ONLY_SIZE_UNVERIFIABLE_FAIL_CLOSED`).
+      - Enforces `PriceDeviationRule` on limit exit orders (`entry_price > 0`) to stop fat-finger exits.
+      - Enforces a dedicated sliding-window rate limit (`max_reduce_orders_per_minute` / `max_orders_per_minute`)
+        to stop runaway AI exit loops without letting entry rate limits trap legitimate exits.
     """
     cfg = ctx.config
     checks: list[RiskCheck] = []
     checks.extend(InputSchemaRule().evaluate(ctx))
     if any(not c.passed for c in checks):
         return checks
+
+    # Limit exit fat-finger check (skipped only for pure market exits where entry_price is omitted)
+    if ctx.entry_price is not None and ctx.entry_price > 0:
+        checks.extend(PriceDeviationRule().evaluate(ctx))
+
+    # Dedicated reduce-only sliding-window rate limit (entry rate-limit trips never trap exits)
+    eff_reduce_limit = (
+        cfg.max_reduce_orders_per_minute
+        if cfg.max_reduce_orders_per_minute is not None
+        else cfg.max_orders_per_minute
+    )
+    if eff_reduce_limit > 0:
+        if ctx.recent_reduce_order_count_1m >= eff_reduce_limit:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_RATE_LIMIT", False, "REDUCE_ONLY_RATE_LIMIT_EXCEEDED",
+                f"reduce_only order rate {ctx.recent_reduce_order_count_1m}/min >= limit {eff_reduce_limit}/min",
+                {"recent_reduce_orders_1m": ctx.recent_reduce_order_count_1m, "limit_per_min": eff_reduce_limit},
+            ))
+        else:
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_RATE_LIMIT", True, "OK",
+                f"{ctx.recent_reduce_order_count_1m}/{eff_reduce_limit} reduce_only orders in last 60s",
+            ))
 
     # Check status freshness if live context is attached
     if ctx.has_context_provider and cfg.require_live_context and cfg.context_max_age_seconds > 0:
@@ -206,37 +234,103 @@ def verify_reduce_only_order(ctx: EvaluationContext) -> list[RiskCheck]:
         ))
         return checks
 
+    # Determine unit notional in base currency to reconcile mixed quantity-only vs notional-only exit orders
+    unit_notional_base: float | None = None
+    if has_opp_qty and open_opp_qty > 0 and open_opp_notional > 0:
+        unit_notional_base = open_opp_notional / open_opp_qty
+    elif ctx.mark_price is not None and ctx.mark_price > 0:
+        unit_notional_base = ctx.mark_price * ctx.contract_multiplier * ctx.fx_rate
+    elif ctx.entry_price is not None and ctx.entry_price > 0:
+        unit_notional_base = ctx.entry_price * ctx.contract_multiplier * ctx.fx_rate
+
+    # Deduct all active/confirmed in-flight REDUCE_ONLY reservations for this instrument & closing side
+    inflight_exit_qty = 0.0
+    inflight_exit_notional = 0.0
+    for r in ctx.active_reservations:
+        if str(r.get("kind") or "ENTRY") != "REDUCE_ONLY":
+            continue
+        if r.get("side") != ctx.side:
+            continue
+        r_keys = {str(r.get("instrument_key") or ""), str(r.get("symbol") or "")}
+        if not (r_keys & lookup_set):
+            continue
+        r_not = abs(float(r.get("notional_base") or 0.0))
+        r_qty = to_finite_float(r.get("quantity"))
+        if r_not > 0:
+            inflight_exit_notional += r_not
+        elif r_qty is not None and r_qty > 0 and unit_notional_base is not None:
+            inflight_exit_notional += abs(r_qty) * unit_notional_base
+        if r_qty is not None and r_qty > 0:
+            inflight_exit_qty += abs(r_qty)
+        elif r_not > 0 and unit_notional_base is not None and unit_notional_base > 0:
+            inflight_exit_qty += r_not / unit_notional_base
+
+    rem_qty = max(0.0, open_opp_qty - inflight_exit_qty)
+    rem_notional = max(0.0, open_opp_notional - inflight_exit_notional)
+
     order_notional = ctx.loss_calc.effective_notional_base if ctx.loss_calc is not None else None
-    if order_notional is None or order_notional <= 0:
-        if ctx.quantity is None or ctx.quantity <= 0:
+    order_qty = abs(ctx.quantity) if (ctx.quantity is not None and ctx.quantity > 0) else None
+    if (order_notional is None or order_notional <= 0) and order_qty is None:
+        checks.append(RiskCheck(
+            "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_SIZE_MISSING_FAIL_CLOSED",
+            "Fail-Closed: positive notional or quantity required to verify reduce_only size does not flip exposure",
+        ))
+        return checks
+
+    # Mandatory size verification: at least one of qty or notional MUST be verified against remaining open size!
+    size_verified = False
+    if order_qty is not None and has_opp_qty and open_opp_qty > 0:
+        size_verified = True
+        if order_qty > rem_qty + max(1e-9, open_opp_qty * 1e-6):
             checks.append(RiskCheck(
-                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_SIZE_MISSING_FAIL_CLOSED",
-                "Fail-Closed: positive notional or quantity required to verify reduce_only size does not flip exposure",
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
+                f"Fail-Closed: reduce_only quantity {order_qty} exceeds remaining closable "
+                f"{required_open_dir} quantity {rem_qty:.6f} (open={open_opp_qty}, inflight_exit={inflight_exit_qty:.6f})",
+                {"order_qty": order_qty, "open_qty": open_opp_qty, "inflight_exit_qty": round(inflight_exit_qty, 8), "remaining_qty": round(rem_qty, 8)},
+            ))
+            return checks
+    if order_notional is not None and order_notional > 0 and open_opp_notional > 0:
+        size_verified = True
+        if order_notional > rem_notional + max(1e-9, open_opp_notional * 1e-6):
+            checks.append(RiskCheck(
+                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
+                f"Fail-Closed: reduce_only notional {order_notional:.2f} exceeds remaining closable "
+                f"{required_open_dir} notional {rem_notional:.2f} (open={open_opp_notional:.2f}, inflight_exit={inflight_exit_notional:.2f})",
+                {
+                    "order_notional_base": round(order_notional, 4),
+                    "open_notional_base": round(open_opp_notional, 4),
+                    "inflight_exit_notional_base": round(inflight_exit_notional, 4),
+                    "remaining_notional_base": round(rem_notional, 4),
+                },
             ))
             return checks
 
-    if ctx.quantity is not None and ctx.quantity > 0 and has_opp_qty and open_opp_qty > 0:
-        if abs(ctx.quantity) > open_opp_qty * (1.0 + 1e-6):
-            checks.append(RiskCheck(
-                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
-                f"Fail-Closed: reduce_only quantity {abs(ctx.quantity)} exceeds open {required_open_dir} quantity {open_opp_qty}",
-                {"order_qty": abs(ctx.quantity), "open_qty": open_opp_qty},
-            ))
-            return checks
-    elif order_notional is not None and open_opp_notional > 0:
-        if order_notional > open_opp_notional * (1.0 + 1e-6):
-            checks.append(RiskCheck(
-                "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_EXCEEDS_OPEN_POSITION",
-                f"Fail-Closed: reduce_only notional {order_notional:.2f} exceeds open {required_open_dir} notional {open_opp_notional:.2f}",
-                {"order_notional_base": round(order_notional, 4), "open_notional_base": round(open_opp_notional, 4)},
-            ))
-            return checks
+    if not size_verified:
+        checks.append(RiskCheck(
+            "REDUCE_ONLY_VERIFY", False, "REDUCE_ONLY_SIZE_UNVERIFIABLE_FAIL_CLOSED",
+            "Fail-Closed: cannot verify reduce_only size against open position (missing matching quantity or notional/entry_price)",
+            {"order_qty": order_qty, "order_notional_base": order_notional, "has_open_qty": has_opp_qty, "open_notional_base": round(open_opp_notional, 4)},
+        ))
+        return checks
+
+    resv_qty = order_qty if order_qty is not None else (
+        (order_notional / unit_notional_base) if (order_notional and unit_notional_base and unit_notional_base > 0) else None
+    )
+    resv_notional = order_notional if (order_notional and order_notional > 0) else (
+        (order_qty * unit_notional_base) if (order_qty and unit_notional_base and unit_notional_base > 0) else 0.0
+    )
 
     checks.append(RiskCheck(
         "REDUCE_ONLY_VERIFY", True, "REDUCE_ONLY_VERIFIED",
         f"verified closing/de-risking order against {required_open_dir} {ctx.instrument.canonical_key} "
-        f"(entry-only caps, entry_pause & circuit breakers bypassed)",
-        {"matched_positions": matched_count, "open_notional_base": round(open_opp_notional, 4)},
+        f"(entry-only caps, entry_pause & circuit breakers bypassed; exit quota reserved)",
+        {
+            "matched_positions": matched_count,
+            "open_notional_base": round(open_opp_notional, 4),
+            "inflight_exit_notional_base": round(inflight_exit_notional, 4),
+            "reserved_exit_qty": round(resv_qty, 8) if resv_qty is not None else None,
+            "reserved_exit_notional_base": round(resv_notional, 6),
+        },
     ))
     return checks
 
@@ -640,7 +734,7 @@ class PortfolioExposureRule:
         else:
             live_pos = ctx.live_positions
 
-        resvs = ctx.active_reservations
+        resvs = [r for r in ctx.active_reservations if str(r.get("kind") or "ENTRY") == "ENTRY"]
         open_keys = [(_row_instrument_keys(p)[0] if _row_instrument_keys(p) else "") for p in live_pos]
         resv_keys = [str(r.get("instrument_key") or "") for r in resvs]
         total_slots = len(live_pos) + len(resvs)

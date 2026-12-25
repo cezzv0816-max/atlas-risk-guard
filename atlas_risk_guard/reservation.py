@@ -1,17 +1,19 @@
-"""Pre-Trade In-Flight Order Reservation Ledger (v2.1 — snapshot-gated confirm & full-fingerprint idempotency).
+"""Pre-Trade In-Flight Order Reservation Ledger (v2.2 — ENTRY & REDUCE_ONLY reservations + non-expiring confirms).
 
 State machine:
-  1. `ALLOW` -> creates an `ACTIVE` reservation (slots, sector, gross notional) holding for `ttl_seconds`
-     (which must satisfy `reservation_ttl_seconds >= context_max_age_seconds` when live context is enabled).
-  2. `confirm()` -> transitions `ACTIVE` -> `FILLED_PENDING_SNAPSHOT` with `confirmed_at = now` and holds the
-     quota until an authoritative broker snapshot with `status.captured_at >= confirmed_at` arrives (or TTL
-     expires). This prevents the gap where an order is confirmed filled locally while the broker snapshot is
-     still stale and lacks the new position.
-  3. `release()` -> immediately frees an `ACTIVE` reservation upon broker rejection/cancellation (operator role).
+  1. `ALLOW` (entry) -> creates `kind="ENTRY"`, `state="ACTIVE"` reservation holding slots/sector/notional
+     for `ttl_seconds` (`>= context_max_age_seconds` when live context is enabled).
+  2. `ALLOW` (verified `reduce_only=True`) -> creates `kind="REDUCE_ONLY"`, `state="ACTIVE"` reservation
+     holding both `quantity` and `notional_base` so sequential/concurrent exit orders can never over-close
+     and flip a position into an unprotected reverse exposure before the broker snapshot updates.
+  3. `confirm()` -> transitions `ACTIVE` -> `FILLED_PENDING_SNAPSHOT` with `confirmed_at = now`.
+     By default (`expire_confirmed_on_ttl=False`), confirmed fills NEVER silently vanish on TTL expiry:
+     they settle ONLY when an authoritative broker snapshot catches up (`status.captured_at >= confirmed_at`)
+     or an operator explicitly calls `release()`. If `now > expires_at` before a fresh snapshot arrives,
+     `snapshot_overdue` is flagged `True` (surfaced in `/health` and Prometheus `/metrics`).
   4. `client_order_id` idempotency verifies a canonical SHA-256 `request_fingerprint` across ALL risk-relevant
      fields (`account_id`, `strategy_id`, `instrument_key`, `side`, `reduce_only`, `entry_price`, `stop_price`,
      `quantity`, `notional_base`, `ccy`, `quote_ccy`, `fx_rate`, `contract_multiplier`, filters, `config_sha256`).
-     Any mismatch immediately fails closed (`DUPLICATE_CLIENT_ORDER_ID_CONFLICT`).
 """
 from __future__ import annotations
 
@@ -88,21 +90,35 @@ class ReservationLedger:
         now: datetime,
         *,
         status_captured_at: datetime | None = None,
+        expire_confirmed_on_ttl: bool = False,
     ) -> tuple[list[dict[str, Any]], bool]:
         active: list[dict[str, Any]] = []
         changed = False
         for r in rows:
             exp = parse_iso_utc(r.get("expires_at"))
-            if exp is None or exp <= now:
-                changed = True
-                continue
             state = str(r.get("state") or "ACTIVE")
             if state == "FILLED_PENDING_SNAPSHOT":
                 conf_dt = parse_iso_utc(r.get("confirmed_at"))
                 if status_captured_at is not None and conf_dt is not None and status_captured_at >= conf_dt:
-                    # Broker snapshot has caught up past the fill timestamp -> safe to settle without double-counting!
+                    # Authoritative broker snapshot caught up past fill time -> settle cleanly!
                     changed = True
                     continue
+                if exp is not None and exp <= now:
+                    if expire_confirmed_on_ttl:
+                        changed = True
+                        continue
+                    # Default Fail-Closed: NEVER silently drop a confirmed fill on TTL timeout; flag overdue alert!
+                    if not r.get("snapshot_overdue"):
+                        r = dict(r)
+                        r["snapshot_overdue"] = True
+                        changed = True
+                active.append(r)
+                continue
+
+            # Unconfirmed ACTIVE reservations expire normally on TTL
+            if exp is None or exp <= now:
+                changed = True
+                continue
             active.append(r)
         return active, changed
 
@@ -112,9 +128,15 @@ class ReservationLedger:
         now: datetime,
         *,
         status_captured_at: datetime | None = None,
+        expire_confirmed_on_ttl: bool = False,
         persist_pruned: bool = True,
     ) -> list[dict[str, Any]]:
-        rows, changed = self._prune_active(self._load(), now, status_captured_at=status_captured_at)
+        rows, changed = self._prune_active(
+            self._load(),
+            now,
+            status_captured_at=status_captured_at,
+            expire_confirmed_on_ttl=expire_confirmed_on_ttl,
+        )
         if changed and persist_pruned:
             self._save(rows, now)
         return [r for r in rows if r.get("account_id") == account_id]
@@ -125,11 +147,21 @@ class ReservationLedger:
         *,
         account_id: str | None = None,
         status_captured_at: datetime | None = None,
+        expire_confirmed_on_ttl: bool = False,
     ) -> list[dict[str, Any]]:
-        rows, _ = self._prune_active(self._load(), now, status_captured_at=status_captured_at)
+        rows, _ = self._prune_active(
+            self._load(),
+            now,
+            status_captured_at=status_captured_at,
+            expire_confirmed_on_ttl=expire_confirmed_on_ttl,
+        )
         if account_id:
             return [r for r in rows if r.get("account_id") == account_id]
         return rows
+
+    def overdue_confirmed_count(self, now: datetime) -> int:
+        rows = self.list_all_active(now, expire_confirmed_on_ttl=False)
+        return sum(1 for r in rows if r.get("state") == "FILLED_PENDING_SNAPSHOT" and r.get("snapshot_overdue"))
 
     def check_idempotency(
         self,
@@ -139,18 +171,17 @@ class ReservationLedger:
         request_fingerprint: str,
         now: datetime,
         status_captured_at: datetime | None = None,
+        expire_confirmed_on_ttl: bool = False,
     ) -> tuple[str, dict[str, Any] | None]:
-        """Check whether `client_order_id` matches an active/pending reservation with identical fingerprint.
-
-        Returns:
-          - `("NONE", None)` if no live reservation shares `client_order_id`
-          - `("IDEMPOTENT_HIT", reservation)` ONLY if full `request_fingerprint` matches identically
-          - `("CONFLICT", reservation)` if ANY risk-relevant parameter changed (stop, entry, strategy, notional, config...)
-        """
+        """Check whether `client_order_id` matches an active/pending reservation with identical fingerprint."""
         if not client_order_id:
             return "NONE", None
         for r in self.active_for_account(
-            account_id, now, status_captured_at=status_captured_at, persist_pruned=False
+            account_id,
+            now,
+            status_captured_at=status_captured_at,
+            expire_confirmed_on_ttl=expire_confirmed_on_ttl,
+            persist_pruned=False,
         ):
             if r.get("client_order_id") != client_order_id:
                 continue
@@ -174,11 +205,15 @@ class ReservationLedger:
         notional_base: float,
         ttl_seconds: float,
         now: datetime,
+        kind: str = "ENTRY",
+        quantity: float | None = None,
+        expire_confirmed_on_ttl: bool = False,
     ) -> dict[str, Any]:
-        rows, _ = self._prune_active(self._load(), now)
+        rows, _ = self._prune_active(self._load(), now, expire_confirmed_on_ttl=expire_confirmed_on_ttl)
         resv_id = "rsv_" + secrets.token_hex(8)
         rec = {
             "reservation_id": resv_id,
+            "kind": "REDUCE_ONLY" if kind == "REDUCE_ONLY" else "ENTRY",
             "state": "ACTIVE",
             "client_order_id": client_order_id,
             "request_fingerprint": request_fingerprint,
@@ -189,8 +224,10 @@ class ReservationLedger:
             "sector": sector,
             "side": side,
             "notional_base": round(float(notional_base), 6),
+            "quantity": round(abs(float(quantity)), 8) if (quantity is not None and quantity > 0) else None,
             "created_at": now.isoformat(),
             "confirmed_at": None,
+            "snapshot_overdue": False,
             "expires_at": (now + timedelta(seconds=max(0.1, float(ttl_seconds)))).isoformat(),
         }
         rows.append(rec)
@@ -203,15 +240,16 @@ class ReservationLedger:
         *,
         account_id: str | None = None,
         min_hold_seconds: float = 120.0,
+        expire_confirmed_on_ttl: bool = False,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Mark an active reservation as `FILLED_PENDING_SNAPSHOT`.
 
-        Does NOT drop the exposure quota immediately; the quota stays reserved until an
-        authoritative broker snapshot with `captured_at >= confirmed_at` is observed (or TTL expires).
+        Holds quota until an authoritative broker snapshot with `captured_at >= confirmed_at`
+        arrives (or an operator explicitly calls `release()`).
         """
         now_dt = now or datetime.now(timezone.utc)
-        rows, _ = self._prune_active(self._load(), now_dt)
+        rows, _ = self._prune_active(self._load(), now_dt, expire_confirmed_on_ttl=expire_confirmed_on_ttl)
         matched: dict[str, Any] | None = None
         for r in rows:
             matches_id = r.get("reservation_id") == identifier or (
@@ -221,6 +259,7 @@ class ReservationLedger:
             if matched is None and matches_id and matches_acct:
                 r["state"] = "FILLED_PENDING_SNAPSHOT"
                 r["confirmed_at"] = now_dt.isoformat()
+                r["snapshot_overdue"] = False
                 cur_exp = parse_iso_utc(r.get("expires_at"))
                 hold_exp = now_dt + timedelta(seconds=max(0.1, float(min_hold_seconds)))
                 if cur_exp is None or hold_exp > cur_exp:
@@ -240,7 +279,7 @@ class ReservationLedger:
     ) -> dict[str, Any] | None:
         """Immediately release a reservation by `reservation_id` or `client_order_id` (cancel/reject/operator)."""
         now_dt = now or datetime.now(timezone.utc)
-        rows, _ = self._prune_active(self._load(), now_dt)
+        rows, _ = self._prune_active(self._load(), now_dt, expire_confirmed_on_ttl=False)
         removed: dict[str, Any] | None = None
         kept: list[dict[str, Any]] = []
         for r in rows:

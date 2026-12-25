@@ -202,6 +202,7 @@ class EvaluationContext:
     entry_pause: dict[str, Any]
     account_risk_snapshot: dict[str, Any]
     recent_order_count_1m: int
+    recent_reduce_order_count_1m: int = 0
     mode_override_ignored: bool = False
     request_positions_ignored: bool = False
     stop_pct: float | None = None

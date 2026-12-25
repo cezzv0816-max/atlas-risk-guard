@@ -167,10 +167,12 @@ class PreTradeRiskGate:
 
     # --- Reservation & Account Outcome Lifecycle APIs ---
 
-    def active_reservations(self, *, account_id: str | None = None) -> list[dict[str, Any]]:
-        now = datetime.now(timezone.utc)
+    def active_reservations(self, *, account_id: str | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+        now_dt = now.astimezone(timezone.utc) if isinstance(now, datetime) else datetime.now(timezone.utc)
+        cfg = self.active_config()
+        exp_conf = bool(cfg.expire_confirmed_reservations_on_ttl) if cfg.config_error is None else False
         with self._serialized_state_guard():
-            return self._reservations.list_all_active(now, account_id=account_id)
+            return self._reservations.list_all_active(now_dt, account_id=account_id, expire_confirmed_on_ttl=exp_conf)
 
     def confirm_reservation(
         self,
@@ -181,16 +183,20 @@ class PreTradeRiskGate:
     ) -> dict[str, Any] | None:
         """Mark an active reservation as `FILLED_PENDING_SNAPSHOT`.
 
-        Unlike immediate release, the reserved slot/notional stays counted until an authoritative
-        broker snapshot with `status.captured_at >= confirmed_at` arrives (or TTL expires).
+        By default (`expire_confirmed_reservations_on_ttl=False`), the reserved quota stays held
+        until an authoritative broker snapshot with `status.captured_at >= confirmed_at` arrives
+        or an operator explicitly calls `release_reservation()`.
         """
         now_dt = now or datetime.now(timezone.utc)
         cfg = self.active_config()
         hold_s = max(cfg.reservation_ttl_seconds, cfg.context_max_age_seconds) if cfg.config_error is None else 120.0
+        exp_conf = bool(cfg.expire_confirmed_reservations_on_ttl) if cfg.config_error is None else False
         with self._serialized_state_guard():
             if cfg.config_error is None:
                 self._reservations.fsync = bool(cfg.fsync_state)
-            return self._reservations.confirm(identifier, account_id=account_id, min_hold_seconds=hold_s, now=now_dt)
+            return self._reservations.confirm(
+                identifier, account_id=account_id, min_hold_seconds=hold_s, expire_confirmed_on_ttl=exp_conf, now=now_dt
+            )
 
     def release_reservation(
         self,
@@ -316,6 +322,7 @@ class PreTradeRiskGate:
             "has_context_provider": self._context_provider is not None,
             "audit_hmac_enabled": self._hmac_key is not None,
             "reservations_enabled": cfg.enable_reservations,
+            "overdue_confirmed_reservations": self._reservations.overdue_confirmed_count(datetime.now(timezone.utc)),
             "rule_count": len(self._rules),
             "entry_pause": ep,
             "preflight_canary": canary,
@@ -621,7 +628,11 @@ class PreTradeRiskGate:
             try:
                 active_resvs = (
                     self._reservations.active_for_account(
-                        account_id, now_dt, status_captured_at=status_captured_at, persist_pruned=not dry_run
+                        account_id,
+                        now_dt,
+                        status_captured_at=status_captured_at,
+                        expire_confirmed_on_ttl=cfg.expire_confirmed_reservations_on_ttl,
+                        persist_pruned=not dry_run,
                     )
                     if cfg.enable_reservations
                     else []
@@ -920,35 +931,13 @@ class PreTradeRiskGate:
                 entry_pause=ep,
                 account_risk_snapshot=acct_snap,
                 recent_order_count_1m=recent_orders_1m,
+                recent_reduce_order_count_1m=int(acct_snap.get("recent_reduce_orders_1m") or 0),
                 mode_override_ignored=mode_override_ignored,
                 request_positions_ignored=request_positions_ignored,
                 stop_pct=stop_pct,
             )
 
-            # Verified reduce_only path: closing/de-risking orders are never trapped by entry caps/breakers,
-            # while fake reduce_only orders without a matching opposite open position strictly Fail-Closed!
-            if reduce_only:
-                checks = verify_reduce_only_order(ctx)
-                would_block = any(not c.passed for c in checks)
-                if not would_block:
-                    allow, decision, outcome_type = True, "ALLOW", "PASS"
-                elif mode == "shadow":
-                    allow, decision, outcome_type = True, "SHADOW_ALLOW", "BUSINESS_REJECT"
-                else:
-                    allow, decision, outcome_type = False, "DENY", "BUSINESS_REJECT"
-                elapsed_s = time.perf_counter() - t0
-                rc = self._build_receipt(
-                    req_id=req_id, now=now_dt, elapsed_s=elapsed_s, mode=mode, config_sha256=config_sha256,
-                    account_id=account_id, strategy_id=strategy_id, client_order_id=client_order_id,
-                    instrument=instrument, side=side, sector=sector, ccy=ccy,
-                    allow=allow, would_block=would_block, decision=decision, outcome_type=outcome_type,
-                    checks=checks, applied_overrides=applied_overrides,
-                    mode_override_ignored=mode_override_ignored, request_positions_ignored=request_positions_ignored,
-                    reference_price_source=reference_price_source, reduce_only=True,
-                )
-                return self._finalize_and_commit(rc, elapsed_s, dry_run=dry_run)
-
-            # Client order ID idempotency / duplicate-conflict check (strict full fingerprint + live halt re-check!)
+            # Client order ID idempotency / duplicate-conflict check (for BOTH entry & reduce_only!)
             if cfg.enable_reservations and client_order_id and not dry_run:
                 idem_status, existing_resv = self._reservations.check_idempotency(
                     account_id=account_id,
@@ -956,26 +945,28 @@ class PreTradeRiskGate:
                     request_fingerprint=request_fingerprint,
                     now=now_dt,
                     status_captured_at=status_captured_at,
+                    expire_confirmed_on_ttl=cfg.expire_confirmed_reservations_on_ttl,
                 )
                 if idem_status == "IDEMPOTENT_HIT" and existing_resv is not None:
-                    # Even on exact retry, never bypass an active entry pause or account circuit breaker!
-                    guard_checks = EntryPauseRule().evaluate(ctx) + AccountCircuitBreakerRule().evaluate(ctx)
-                    guard_failed = [c for c in guard_checks if not c.passed]
+                    if not reduce_only:
+                        guard_checks = EntryPauseRule().evaluate(ctx) + AccountCircuitBreakerRule().evaluate(ctx)
+                        guard_failed = [c for c in guard_checks if not c.passed]
+                        if guard_failed:
+                            elapsed_s = time.perf_counter() - t0
+                            allow_id = mode == "shadow"
+                            rc = self._build_receipt(
+                                req_id=req_id, now=now_dt, elapsed_s=elapsed_s, mode=mode, config_sha256=config_sha256,
+                                account_id=account_id, strategy_id=strategy_id, client_order_id=client_order_id,
+                                instrument=instrument, side=side, sector=sector, ccy=ccy,
+                                allow=allow_id, would_block=True,
+                                decision="SHADOW_ALLOW" if allow_id else "DENY",
+                                outcome_type="BUSINESS_REJECT",
+                                checks=guard_checks, applied_overrides=applied_overrides,
+                                mode_override_ignored=mode_override_ignored,
+                                reference_price_source=reference_price_source,
+                            )
+                            return self._finalize_and_commit(rc, elapsed_s, dry_run=False)
                     elapsed_s = time.perf_counter() - t0
-                    if guard_failed:
-                        allow_id = mode == "shadow"
-                        rc = self._build_receipt(
-                            req_id=req_id, now=now_dt, elapsed_s=elapsed_s, mode=mode, config_sha256=config_sha256,
-                            account_id=account_id, strategy_id=strategy_id, client_order_id=client_order_id,
-                            instrument=instrument, side=side, sector=sector, ccy=ccy,
-                            allow=allow_id, would_block=True,
-                            decision="SHADOW_ALLOW" if allow_id else "DENY",
-                            outcome_type="BUSINESS_REJECT",
-                            checks=guard_checks, applied_overrides=applied_overrides,
-                            mode_override_ignored=mode_override_ignored,
-                            reference_price_source=reference_price_source,
-                        )
-                        return self._finalize_and_commit(rc, elapsed_s, dry_run=False)
                     rc = self._build_receipt(
                         req_id=req_id, now=now_dt, elapsed_s=elapsed_s, mode=mode, config_sha256=config_sha256,
                         account_id=account_id, strategy_id=strategy_id, client_order_id=client_order_id,
@@ -986,6 +977,7 @@ class PreTradeRiskGate:
                         applied_overrides=applied_overrides, reservation=existing_resv,
                         mode_override_ignored=mode_override_ignored,
                         reference_price_source=reference_price_source,
+                        reduce_only=reduce_only,
                     )
                     return self._finalize_and_commit(rc, elapsed_s, dry_run=False)
                 if idem_status == "CONFLICT" and existing_resv is not None:
@@ -1000,8 +992,62 @@ class PreTradeRiskGate:
                                           {"existing_reservation_id": existing_resv["reservation_id"]})],
                         applied_overrides=applied_overrides, mode_override_ignored=mode_override_ignored,
                         reference_price_source=reference_price_source,
+                        reduce_only=reduce_only,
                     )
                     return self._finalize_and_commit(rc, elapsed_s, dry_run=False)
+
+            # Verified reduce_only path: closing/de-risking orders reserve exit quota (kind="REDUCE_ONLY"),
+            # enforce limit price-deviation & dedicated rate limit, and fail closed on unverifiable size!
+            if reduce_only:
+                checks = verify_reduce_only_order(ctx)
+                would_block = any(not c.passed for c in checks)
+                exit_resv: dict[str, Any] | None = None
+                if not would_block:
+                    allow, decision, outcome_type = True, "ALLOW", "PASS"
+                    if not dry_run:
+                        if cfg.enable_reservations:
+                            ver_chk = next((c for c in checks if c.code == "REDUCE_ONLY_VERIFIED"), None)
+                            det = ver_chk.details if ver_chk is not None else {}
+                            exit_resv = self._reservations.reserve(
+                                account_id=account_id,
+                                strategy_id=strategy_id,
+                                client_order_id=client_order_id,
+                                request_fingerprint=request_fingerprint,
+                                instrument_key=instrument.canonical_key,
+                                symbol=instrument.symbol,
+                                sector=sector,
+                                side=side,
+                                notional_base=float(det.get("reserved_exit_notional_base") or 0.0),
+                                quantity=det.get("reserved_exit_qty"),
+                                ttl_seconds=cfg.reservation_ttl_seconds,
+                                kind="REDUCE_ONLY",
+                                expire_confirmed_on_ttl=cfg.expire_confirmed_reservations_on_ttl,
+                                now=now_dt,
+                            )
+                        self._account_state.record_order_attempt(
+                            account_id,
+                            strategy_id,
+                            equity_base=equity_base,
+                            utc_offset_hours=cfg.trading_day_utc_offset_hours,
+                            rollover_hour=cfg.trading_day_rollover_hour,
+                            reduce_only=True,
+                            now=now_dt,
+                        )
+                elif mode == "shadow":
+                    allow, decision, outcome_type = True, "SHADOW_ALLOW", "BUSINESS_REJECT"
+                else:
+                    allow, decision, outcome_type = False, "DENY", "BUSINESS_REJECT"
+                elapsed_s = time.perf_counter() - t0
+                rc = self._build_receipt(
+                    req_id=req_id, now=now_dt, elapsed_s=elapsed_s, mode=mode, config_sha256=config_sha256,
+                    account_id=account_id, strategy_id=strategy_id, client_order_id=client_order_id,
+                    instrument=instrument, side=side, sector=sector, ccy=ccy,
+                    allow=allow, would_block=would_block, decision=decision, outcome_type=outcome_type,
+                    checks=checks, applied_overrides=applied_overrides, reservation=exit_resv,
+                    mode_override_ignored=mode_override_ignored, request_positions_ignored=request_positions_ignored,
+                    reference_price_source=reference_price_source, reduce_only=True,
+                )
+                return self._finalize_and_commit(rc, elapsed_s, dry_run=dry_run)
 
             # Execute pluggable rule pipeline
             checks = []
@@ -1026,7 +1072,10 @@ class PreTradeRiskGate:
                             sector=sector,
                             side=side,
                             notional_base=loss_calc.effective_notional_base,
+                            quantity=qty,
                             ttl_seconds=cfg.reservation_ttl_seconds,
+                            kind="ENTRY",
+                            expire_confirmed_on_ttl=cfg.expire_confirmed_reservations_on_ttl,
                             now=now_dt,
                         )
                     self._account_state.record_order_attempt(
@@ -1132,7 +1181,11 @@ class PreTradeRiskGate:
         ep = self.entry_pause_status()
         canary = self.cached_canary_status()
         canary_val = 1 if (canary is None or canary.get("status") == "PASS") else 0
-        active_resv_cnt = len(self.active_reservations())
+        active_resvs_now = self.active_reservations()
+        active_resv_cnt = len(active_resvs_now)
+        overdue_conf_cnt = sum(
+            1 for r in active_resvs_now if r.get("state") == "FILLED_PENDING_SNAPSHOT" and r.get("snapshot_overdue")
+        )
         lines.extend([
             "# HELP atlas_gate_uptime_seconds Seconds since Atlas Pre-Trade Risk Gate started.",
             "# TYPE atlas_gate_uptime_seconds gauge",
@@ -1149,5 +1202,8 @@ class PreTradeRiskGate:
             "# HELP atlas_inflight_reservations_active Number of currently active in-flight order quota reservations.",
             "# TYPE atlas_inflight_reservations_active gauge",
             f"atlas_inflight_reservations_active {active_resv_cnt}",
+            "# HELP atlas_gate_overdue_confirmed_reservations Confirmed fills still awaiting a broker snapshot past TTL.",
+            "# TYPE atlas_gate_overdue_confirmed_reservations gauge",
+            f"atlas_gate_overdue_confirmed_reservations {overdue_conf_cnt}",
         ])
         return "\n".join(lines) + "\n"

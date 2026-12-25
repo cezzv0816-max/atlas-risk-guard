@@ -204,12 +204,18 @@ class AccountRiskStateStore:
             accts[account_id] = acct
             self._save(state, now)
 
-        # Sliding 60-second order rate per (account_id, strategy_id)
+        # Sliding 60-second order rates per (account_id, strategy_id): separate buckets for entry vs reduce_only
         rate_key = f"{account_id}:{strategy_id}"
+        reduce_rate_key = f"{account_id}:{strategy_id}:reduce_only"
         cutoff_ts = now.timestamp() - 60.0
         recent = [
             float(ts)
             for ts in ((state.get("order_rates") or {}).get(rate_key) or [])
+            if isinstance(ts, (int, float)) and float(ts) >= cutoff_ts
+        ]
+        recent_reduce = [
+            float(ts)
+            for ts in ((state.get("order_rates") or {}).get(reduce_rate_key) or [])
             if isinstance(ts, (int, float)) and float(ts) >= cutoff_ts
         ]
 
@@ -228,6 +234,7 @@ class AccountRiskStateStore:
             "consecutive_loss_halted": consecutive_loss_halted,
             "cooldown_active": cooldown_active,
             "cooldown_until": cooldown_until if cooldown_active else None,
+            "recent_reduce_orders_1m": len(recent_reduce),
         }
         return snap, len(recent)
 
@@ -239,11 +246,12 @@ class AccountRiskStateStore:
         equity_base: float | None,
         utc_offset_hours: float = 0.0,
         rollover_hour: int = 0,
+        reduce_only: bool = False,
         now: datetime,
     ) -> None:
         """Record an allowed order timestamp into the 60s sliding window & update HWM equity."""
         state = self._load()
-        rate_key = f"{account_id}:{strategy_id}"
+        rate_key = f"{account_id}:{strategy_id}:reduce_only" if reduce_only else f"{account_id}:{strategy_id}"
         cutoff_ts = now.timestamp() - 60.0
         rates = state.setdefault("order_rates", {})
         recent = [
