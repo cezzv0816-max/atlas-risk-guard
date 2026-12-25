@@ -45,6 +45,7 @@ atlas-gate-server = "atlas_risk_guard.server:main"
 atlas-verify-audit = "atlas_risk_guard.verify_audit:main"
 atlas-audit-report = "atlas_risk_guard.audit_report:main"
 atlas-entry-pause = "atlas_risk_guard.entry_pause:main"
+atlas-account-reset = "atlas_risk_guard.account_reset:main"
 atlas-preflight-canary = "atlas_risk_guard.preflight_canary:main"
 
 [tool.setuptools.packages.find]

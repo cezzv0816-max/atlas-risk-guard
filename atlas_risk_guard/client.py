@@ -46,12 +46,13 @@ class AtlasGuardClient:
         op_tok = operator_token if operator_token is not None else os.environ.get("ATLAS_OPERATOR_TOKEN")
         self.operator_token = op_tok.strip() if isinstance(op_tok, str) and op_tok.strip() else None
 
-    def _headers(self, *, json_body: bool = False) -> dict[str, str]:
+    def _headers(self, *, json_body: bool = False, use_operator_token: bool = False) -> dict[str, str]:
         hdrs = {"Accept": "application/json"}
         if json_body:
             hdrs["Content-Type"] = "application/json"
-        if self.api_token:
-            hdrs["Authorization"] = f"Bearer {self.api_token}"
+        tok = self.operator_token if use_operator_token else self.api_token
+        if tok:
+            hdrs["Authorization"] = f"Bearer {tok}"
         return hdrs
 
     def health(self) -> dict[str, Any]:
@@ -194,11 +195,11 @@ class AtlasGuardClient:
         except Exception as exc:
             return self._degraded_verdict(symbol, side, exc)
 
-    def _post_simple(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post_simple(self, path: str, payload: dict[str, Any], *, use_operator_token: bool = True) -> dict[str, Any]:
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=json.dumps(payload).encode("utf-8"),
-            headers=self._headers(json_body=True),
+            headers=self._headers(json_body=True, use_operator_token=use_operator_token),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -206,11 +207,19 @@ class AtlasGuardClient:
 
     def confirm_reservation(self, identifier: str, *, account_id: str | None = None) -> dict[str, Any]:
         q = urllib.parse.quote(identifier, safe="")
-        return self._post_simple(f"/api/v1/reservations/{q}/confirm", {"account_id": account_id or self.account_id})
+        return self._post_simple(
+            f"/api/v1/reservations/{q}/confirm",
+            {"account_id": account_id or self.account_id},
+            use_operator_token=True,
+        )
 
     def release_reservation(self, identifier: str, *, account_id: str | None = None) -> dict[str, Any]:
         q = urllib.parse.quote(identifier, safe="")
-        return self._post_simple(f"/api/v1/reservations/{q}/release", {"account_id": account_id or self.account_id})
+        return self._post_simple(
+            f"/api/v1/reservations/{q}/release",
+            {"account_id": account_id or self.account_id},
+            use_operator_token=True,
+        )
 
     def record_trade_outcome(
         self,
@@ -222,4 +231,27 @@ class AtlasGuardClient:
         body: dict[str, Any] = {"account_id": account_id or self.account_id, "pnl_pct": pnl_pct}
         if equity is not None:
             body["equity"] = equity
-        return self._post_simple("/api/v1/account-state/outcome", body)
+        return self._post_simple("/api/v1/account-state/outcome", body, use_operator_token=True)
+
+    def reset_account_circuit_breakers(
+        self,
+        *,
+        reason: str,
+        reset_hwm_to_equity: float | None = None,
+        clear_daily_halt: bool = True,
+        clear_drawdown_halt: bool = True,
+        clear_cooldown: bool = True,
+        operator: str = "http-operator",
+        account_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "account_id": account_id or self.account_id,
+            "reason": reason,
+            "clear_daily_halt": clear_daily_halt,
+            "clear_drawdown_halt": clear_drawdown_halt,
+            "clear_cooldown": clear_cooldown,
+            "operator": operator,
+        }
+        if reset_hwm_to_equity is not None:
+            body["reset_hwm_to_equity"] = reset_hwm_to_equity
+        return self._post_simple("/api/v1/account-state/reset", body, use_operator_token=True)

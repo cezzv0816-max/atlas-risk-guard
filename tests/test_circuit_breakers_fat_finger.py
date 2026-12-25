@@ -56,13 +56,23 @@ class TestCircuitBreakersAndFatFinger(unittest.TestCase):
             self.assertIn("MAX_DRAWDOWN_HALT_ACTIVE", r_all["blocked_by"])
             self.assertIn("CONSECUTIVE_LOSS_COOLDOWN_ACTIVE", r_all["blocked_by"])
 
-            # Tomorrow's UTC date resets daily loss cleanly (while HWM drawdown remains active if equity still low)
+            # Tomorrow's trading day resets daily loss & expired cooldown, while HWM drawdown stays LATCHED until explicit operator reset!
             tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
-            gate.record_trade_outcome("desk-1", pnl_pct=+2.0, equity=1020.0, now=tomorrow)
-            snap, _ = gate._account_state.snapshot_for("desk-1", "ai-agent", equity_base=1020.0, status={}, now=tomorrow)
+            snap, _ = gate._account_state.snapshot_for(
+                "desk-1", "ai-agent", equity_base=1020.0, status={}, now=tomorrow,
+                max_daily_loss_pct=2.5, max_drawdown_pct=8.0,
+            )
             self.assertEqual(snap["daily_loss_pct"], 0.0)
-            self.assertEqual(snap["drawdown_pct"], 0.0)
+            self.assertFalse(snap["daily_loss_halted"])
             self.assertEqual(snap["consecutive_losses"], 0)
+            self.assertFalse(snap["cooldown_active"])
+            self.assertTrue(snap["drawdown_halted"])
+
+            # Explicit audited operator reset unlocks drawdown halt cleanly
+            rst = gate.reset_account_circuit_breakers("desk-1", reset_hwm_to_equity=1020.0, reason="post-review", now=tomorrow)
+            self.assertTrue(rst["ok"])
+            r_ok = gate.evaluate(self._clean_order(equity=1020.0), now=tomorrow)
+            self.assertTrue(r_ok["allow"], r_ok)
 
     def test_price_deviation_single_order_cap_and_runaway_rate_limit(self):
         with tempfile.TemporaryDirectory() as td:

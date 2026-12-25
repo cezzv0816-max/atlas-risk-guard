@@ -2,7 +2,7 @@
 from ._version import __version__
 from .audit import GENESIS_HASH, verify_audit_chain
 from .audit_report import build_audit_report, render_html_report, render_markdown_report
-from .circuit_breaker import AccountRiskStateStore
+from .circuit_breaker import AccountRiskStateStore, trading_day_key
 from .client import AtlasGuardClient, RiskGateDenied
 from .config import GateConfig, RULE_VERSION
 from .entry_pause import (
@@ -36,6 +36,7 @@ from .rules import (
     StopLossRule,
     StopWidthCeilingRule,
     default_rule_pipeline,
+    verify_reduce_only_order,
 )
 from .server import create_production_server, make_json_file_context_provider
 
@@ -70,8 +71,10 @@ __all__ = [
     "EarningsGuardRule",
     "NewsCatalystVetoRule",
     "EntryPauseRule",
+    "verify_reduce_only_order",
     "ReservationLedger",
     "AccountRiskStateStore",
+    "trading_day_key",
     "apply_exchange_rounding",
     "compute_loss_projection",
     "timed_file_lock",

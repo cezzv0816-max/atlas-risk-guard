@@ -437,7 +437,7 @@ class OrderRateLimitRule:
 
 
 class AccountCircuitBreakerRule:
-    """Account-level halt rules: daily loss %, high-water-mark drawdown %, consecutive loss cooldown."""
+    """Account-level halt rules: latched daily loss %, latched HWM drawdown %, auto-recovering cooldown."""
 
     name = "ACCOUNT_CIRCUIT_BREAKER"
 
@@ -447,11 +447,18 @@ class AccountCircuitBreakerRule:
         out: list[RiskCheck] = []
 
         daily_loss = float(snap.get("daily_loss_pct") or 0.0)
-        if cfg.max_daily_loss_pct > 0 and daily_loss >= cfg.max_daily_loss_pct - _EPS:
+        daily_latched = bool(snap.get("daily_loss_halted", False))
+        if cfg.max_daily_loss_pct > 0 and (daily_latched or daily_loss >= cfg.max_daily_loss_pct - _EPS):
+            latch_note = " [LATCHED for trading day]" if daily_latched else ""
             out.append(RiskCheck(
                 "DAILY_LOSS_CAP", False, "DAILY_LOSS_LIMIT_EXCEEDED",
-                f"daily loss {daily_loss:.2f}% >= max_daily_loss_pct {cfg.max_daily_loss_pct:.2f}%",
-                {"daily_loss_pct": daily_loss, "limit_pct": cfg.max_daily_loss_pct, "utc_date": snap.get("utc_date")},
+                f"daily loss {daily_loss:.2f}% >= max_daily_loss_pct {cfg.max_daily_loss_pct:.2f}%{latch_note}",
+                {
+                    "daily_loss_pct": daily_loss,
+                    "limit_pct": cfg.max_daily_loss_pct,
+                    "daily_loss_halted": daily_latched,
+                    "trading_day": snap.get("trading_day"),
+                },
             ))
         else:
             out.append(RiskCheck(
@@ -460,11 +467,18 @@ class AccountCircuitBreakerRule:
             ))
 
         dd = float(snap.get("drawdown_pct") or 0.0)
-        if cfg.max_drawdown_pct > 0 and dd >= cfg.max_drawdown_pct - _EPS:
+        dd_latched = bool(snap.get("drawdown_halted", False))
+        if cfg.max_drawdown_pct > 0 and (dd_latched or dd >= cfg.max_drawdown_pct - _EPS):
+            latch_note = " [LATCHED until operator atlas-account-reset]" if dd_latched else ""
             out.append(RiskCheck(
                 "MAX_DRAWDOWN_HALT", False, "MAX_DRAWDOWN_HALT_ACTIVE",
-                f"account drawdown {dd:.2f}% >= max_drawdown_pct {cfg.max_drawdown_pct:.2f}%",
-                {"drawdown_pct": dd, "limit_pct": cfg.max_drawdown_pct, "hwm_equity": snap.get("high_water_mark_equity")},
+                f"account drawdown {dd:.2f}% >= max_drawdown_pct {cfg.max_drawdown_pct:.2f}%{latch_note}",
+                {
+                    "drawdown_pct": dd,
+                    "limit_pct": cfg.max_drawdown_pct,
+                    "drawdown_halted": dd_latched,
+                    "hwm_equity": snap.get("high_water_mark_equity"),
+                },
             ))
         else:
             out.append(RiskCheck(
@@ -473,11 +487,20 @@ class AccountCircuitBreakerRule:
             ))
 
         consec = int(snap.get("consecutive_losses") or 0)
-        if cfg.max_consecutive_losses > 0 and (snap.get("cooldown_active") or consec >= cfg.max_consecutive_losses):
+        cd_active = bool(snap.get("cooldown_active", False))
+        consec_latched = bool(snap.get("consecutive_loss_halted", False))
+        zero_cd_tripped = cfg.consecutive_loss_cooldown_minutes <= 0 and consec >= cfg.max_consecutive_losses
+        if cfg.max_consecutive_losses > 0 and (cd_active or consec_latched or zero_cd_tripped):
             out.append(RiskCheck(
                 "CONSECUTIVE_LOSS_COOLDOWN", False, "CONSECUTIVE_LOSS_COOLDOWN_ACTIVE",
-                f"consecutive losses {consec} >= limit {cfg.max_consecutive_losses} (until {snap.get('cooldown_until')})",
-                {"consecutive_losses": consec, "limit": cfg.max_consecutive_losses, "cooldown_until": snap.get("cooldown_until")},
+                f"consecutive losses {consec} >= limit {cfg.max_consecutive_losses} (until {snap.get('cooldown_until') or 'operator reset'})",
+                {
+                    "consecutive_losses": consec,
+                    "limit": cfg.max_consecutive_losses,
+                    "cooldown_active": cd_active,
+                    "consecutive_loss_halted": consec_latched,
+                    "cooldown_until": snap.get("cooldown_until"),
+                },
             ))
         else:
             out.append(RiskCheck(

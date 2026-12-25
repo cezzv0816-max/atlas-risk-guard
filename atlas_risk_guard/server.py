@@ -104,6 +104,7 @@ def make_json_file_context_provider(context_file: pathlib.Path | str) -> Callabl
 class ProductionGateHandler(BaseHTTPRequestHandler):
     gate: PreTradeRiskGate
     api_token: str | None = None
+    operator_token: str | None = None
     allow_non_loopback: bool = False
     allow_http_entry_pause: bool = False
     standalone_rules_only: bool = False
@@ -143,8 +144,32 @@ class ProductionGateHandler(BaseHTTPRequestHandler):
             if is_post or not check_origin_header(raw_origin, allow_loopback_origin=True):
                 self._send_json({"ok": False, "error": "CROSS_ORIGIN_FORBIDDEN"}, code=403)
                 return False
-        if require_auth and not check_bearer_token(self.headers.get("Authorization"), self.api_token):
-            self._send_json({"ok": False, "error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"}, code=401)
+        if require_auth:
+            auth_hdr = self.headers.get("Authorization")
+            ok_trader = check_bearer_token(auth_hdr, self.api_token)
+            ok_op = bool(self.operator_token) and check_bearer_token(auth_hdr, self.operator_token)
+            if not (ok_trader or ok_op):
+                self._send_json({"ok": False, "error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"}, code=401)
+                return False
+        return True
+
+    def _enforce_operator_boundary(self) -> bool:
+        """Privileged OMS/operator role check: NEVER accepts the trader `ATLAS_API_TOKEN`."""
+        if not self._enforce_security_boundary(require_auth=False, is_post=True):
+            return False
+        if not self.operator_token:
+            self._send_json({
+                "ok": False,
+                "error": "OPERATOR_TOKEN_NOT_CONFIGURED_FAIL_CLOSED",
+                "hint": "Set distinct ATLAS_OPERATOR_TOKEN for privileged OMS/operator endpoints or use local CLIs.",
+            }, code=403)
+            return False
+        auth_hdr = self.headers.get("Authorization")
+        if not str(auth_hdr or "").strip().lower().startswith("bearer "):
+            self._send_json({"ok": False, "error": "UNAUTHORIZED_OPERATOR_TOKEN_REQUIRED"}, code=401)
+            return False
+        if not check_bearer_token(auth_hdr, self.operator_token):
+            self._send_json({"ok": False, "error": "FORBIDDEN_OPERATOR_ROLE_REQUIRED"}, code=403)
             return False
         return True
 
@@ -247,13 +272,13 @@ class ProductionGateHandler(BaseHTTPRequestHandler):
         return self._send_json({"ok": False, "error": "NOT_FOUND"}, code=404)
 
     def do_POST(self) -> None:
-        if not self._enforce_security_boundary(require_auth=True, is_post=True):
-            return
         sp = urlsplit(self.path)
         path = sp.path
 
         resv_match = _RESV_ACTION_RE.match(path)
         if resv_match:
+            if not self._enforce_operator_boundary():
+                return
             resv_id = unquote(resv_match.group(1))
             action = resv_match.group(2)
             payload, ok = self._read_json_body(allow_empty=True)
@@ -270,6 +295,8 @@ class ProductionGateHandler(BaseHTTPRequestHandler):
             return self._send_json({"ok": True, "action": action, "reservation": released}, code=200)
 
         if path == "/api/v1/account-state/outcome":
+            if not self._enforce_operator_boundary():
+                return
             payload, ok = self._read_json_body()
             if not ok or payload is None:
                 return
@@ -283,13 +310,41 @@ class ProductionGateHandler(BaseHTTPRequestHandler):
             state = self.gate.record_trade_outcome(acct_id, pnl_pct=pnl, equity=eq)
             return self._send_json({"ok": True, "account_id": acct_id, "account_state": state}, code=200)
 
+        if path == "/api/v1/account-state/reset":
+            if not self._enforce_operator_boundary():
+                return
+            payload, ok = self._read_json_body()
+            if not ok or payload is None:
+                return
+            reason = str(payload.get("reason") or "").strip()
+            if not reason:
+                return self._send_json({"ok": False, "error": "RESET_REASON_REQUIRED"}, code=400)
+            hwm = to_finite_float(payload.get("reset_hwm_to_equity"))
+            if payload.get("reset_hwm_to_equity") is not None and (hwm is None or hwm <= 0):
+                return self._send_json({"ok": False, "error": "POSITIVE_RESET_HWM_REQUIRED"}, code=400)
+            acct_id = str(payload.get("account_id") or "default")
+            res = self.gate.reset_account_circuit_breakers(
+                acct_id,
+                reset_hwm_to_equity=hwm,
+                clear_daily_halt=bool(payload.get("clear_daily_halt", True)),
+                clear_drawdown_halt=bool(payload.get("clear_drawdown_halt", True)),
+                clear_cooldown=bool(payload.get("clear_cooldown", True)),
+                operator=str(payload.get("operator") or "http-operator"),
+                reason=reason,
+            )
+            return self._send_json(res, code=200)
+
         if path == "/api/v1/entry-pause":
             if not self.allow_http_entry_pause:
+                if not self._enforce_security_boundary(require_auth=True, is_post=True):
+                    return
                 return self._send_json({
                     "ok": False,
                     "error": "ENTRY_PAUSE_HTTP_MUTATION_DISABLED",
                     "hint": "Use atomic local CLI `atlas-entry-pause on/off`.",
                 }, code=403)
+            if not self._enforce_operator_boundary():
+                return
             payload, ok = self._read_json_body()
             if not ok or payload is None:
                 return
@@ -303,11 +358,14 @@ class ProductionGateHandler(BaseHTTPRequestHandler):
                     hours=hrs_val,
                     path=self.gate.entry_pause_path,
                     data_dir=self.gate.data_dir,
-                    operator=str(payload.get("operator") or "http-authed"),
+                    operator=str(payload.get("operator") or "http-operator"),
                 )
                 return self._send_json(st, code=200)
             except ValueError as exc:
                 return self._send_json({"ok": False, "error": str(exc)}, code=400)
+
+        if not self._enforce_security_boundary(require_auth=True, is_post=True):
+            return
 
         if path == "/api/v1/preflight-canary":
             _, ok = self._read_json_body(allow_empty=True)
@@ -338,6 +396,7 @@ def create_production_server(
     context_file: pathlib.Path | str | None = None,
     standalone_rules_only: bool | None = None,
     api_token: str | None = None,
+    operator_token: str | None = None,
     hmac_key: str | bytes | None = None,
     allow_non_loopback: bool | None = None,
     allow_http_entry_pause: bool | None = None,
@@ -349,6 +408,8 @@ def create_production_server(
     eff_ctx_file = context_file or os.environ.get("ATLAS_CONTEXT_FILE") or None
     eff_token_raw = api_token if api_token is not None else os.environ.get("ATLAS_API_TOKEN")
     eff_token = eff_token_raw.strip() if isinstance(eff_token_raw, str) and eff_token_raw.strip() else None
+    eff_op_raw = operator_token if operator_token is not None else os.environ.get("ATLAS_OPERATOR_TOKEN")
+    eff_op_token = eff_op_raw.strip() if isinstance(eff_op_raw, str) and eff_op_raw.strip() else None
 
     eff_allow_non_lb = (
         bool(allow_non_loopback)
@@ -366,13 +427,19 @@ def create_production_server(
         else os.environ.get("ATLAS_STANDALONE_RULES_ONLY", "").strip().lower() in ("1", "true", "yes")
     )
 
+    if eff_token and eff_op_token and hmac.compare_digest(eff_token, eff_op_token):
+        raise RuntimeError(
+            "ATLAS_OPERATOR_TOKEN must be distinct from ATLAS_API_TOKEN (Fail-Closed role separation)."
+        )
     if not is_loopback_host(eff_host) and (not eff_allow_non_lb or not eff_token):
         raise RuntimeError(
             f"Refusing to bind non-loopback host {eff_host!r} without BOTH "
             "ATLAS_ALLOW_NON_LOOPBACK=1 and ATLAS_API_TOKEN set (Fail-Closed)."
         )
-    if eff_allow_http_ep and not eff_token:
-        raise RuntimeError("Refusing to enable HTTP POST /api/v1/entry-pause without ATLAS_API_TOKEN set.")
+    if eff_allow_http_ep and not eff_op_token:
+        raise RuntimeError(
+            "Refusing to enable HTTP POST /api/v1/entry-pause without distinct ATLAS_OPERATOR_TOKEN set."
+        )
 
     eff_provider = context_provider
     ctx_label = "custom_callable" if eff_provider is not None else "none"
@@ -401,6 +468,7 @@ def create_production_server(
 
     _BoundProdHandler.gate = gate
     _BoundProdHandler.api_token = eff_token
+    _BoundProdHandler.operator_token = eff_op_token
     _BoundProdHandler.allow_non_loopback = eff_allow_non_lb
     _BoundProdHandler.allow_http_entry_pause = eff_allow_http_ep
     _BoundProdHandler.standalone_rules_only = eff_standalone

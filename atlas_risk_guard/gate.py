@@ -215,18 +215,89 @@ class PreTradeRiskGate:
         equity: float | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Update account-level daily loss %, HWM drawdown %, and consecutive-loss cooldown."""
+        """Update account-level daily loss %, HWM drawdown %, and consecutive-loss cooldown (operator/OMS role)."""
         acct = sanitize_id(account_id, "default")
         cfg = self.active_config()
         with self._serialized_state_guard():
+            if cfg.config_error is None:
+                self._account_state.fsync = bool(cfg.fsync_state)
             return self._account_state.record_trade_outcome(
                 acct,
                 pnl_pct=pnl_pct,
                 equity=equity,
+                max_daily_loss_pct=cfg.max_daily_loss_pct,
+                max_drawdown_pct=cfg.max_drawdown_pct,
                 max_consecutive_losses=cfg.max_consecutive_losses,
                 cooldown_minutes=cfg.consecutive_loss_cooldown_minutes,
+                utc_offset_hours=cfg.trading_day_utc_offset_hours,
+                rollover_hour=cfg.trading_day_rollover_hour,
                 now=now,
             )
+
+    def reset_account_circuit_breakers(
+        self,
+        account_id: str,
+        *,
+        reset_hwm_to_equity: float | None = None,
+        clear_daily_halt: bool = True,
+        clear_drawdown_halt: bool = True,
+        clear_cooldown: bool = True,
+        operator: str = "cli",
+        reason: str = "",
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Explicitly unlock latched account circuit breakers and append an audited receipt to the hash chain."""
+        acct = sanitize_id(account_id, "default")
+        now_dt = now.astimezone(timezone.utc) if isinstance(now, datetime) else datetime.now(timezone.utc)
+        cfg = self.active_config()
+        cfg_sha = cfg.canonical_sha256() if cfg.config_error is None else None
+        with self._serialized_state_guard():
+            if cfg.config_error is None:
+                self._account_state.fsync = bool(cfg.fsync_state)
+            updated = self._account_state.reset_circuit_breaker(
+                acct,
+                reset_hwm_to_equity=reset_hwm_to_equity,
+                clear_daily_halt=clear_daily_halt,
+                clear_drawdown_halt=clear_drawdown_halt,
+                clear_cooldown=clear_cooldown,
+                operator=operator,
+                reason=reason,
+                utc_offset_hours=cfg.trading_day_utc_offset_hours,
+                rollover_hour=cfg.trading_day_rollover_hour,
+                now=now_dt,
+            )
+            audit_rec = {
+                "schema": SCHEMA_VERSION,
+                "request_id": "rst_" + secrets.token_hex(6),
+                "rule_version": RULE_VERSION,
+                "config_sha256": cfg_sha,
+                "checked_at": now_dt.isoformat(),
+                "mode": cfg.mode,
+                "account_id": acct,
+                "strategy_id": "operator",
+                "decision": "OPERATOR_ACCOUNT_RESET",
+                "outcome_type": "OPERATOR_ACTION",
+                "allow": True,
+                "would_block": False,
+                "operator": str(operator or "cli")[:64],
+                "reason": str(reason or "operator_reset")[:200],
+                "clear_daily_halt": bool(clear_daily_halt),
+                "clear_drawdown_halt": bool(clear_drawdown_halt),
+                "clear_cooldown": bool(clear_cooldown),
+                "reset_hwm_to_equity": reset_hwm_to_equity,
+            }
+            seq, entry_hash = append_audit_record(
+                self.audit_path,
+                self.audit_lock_path,
+                audit_rec,
+                hmac_key=self._hmac_key,
+                fsync=self.fsync_audit,
+                lock_timeout_s=self.lock_timeout_s,
+            )
+            self._seq = seq
+            self._prev_hash = entry_hash
+            self._last_audit_ts = audit_rec["checked_at"]
+            return {"ok": True, "account_id": acct, "account_state": updated, "audit": audit_rec.get("audit")}
 
     def health_snapshot(self) -> dict[str, Any]:
         cfg = self.active_config()
@@ -739,7 +810,16 @@ class PreTradeRiskGate:
 
             try:
                 acct_snap, recent_orders_1m = self._account_state.snapshot_for(
-                    account_id, strategy_id, equity_base=equity_base, status=status, now=now_dt
+                    account_id,
+                    strategy_id,
+                    equity_base=equity_base,
+                    status=status,
+                    now=now_dt,
+                    max_daily_loss_pct=cfg.max_daily_loss_pct,
+                    max_drawdown_pct=cfg.max_drawdown_pct,
+                    utc_offset_hours=cfg.trading_day_utc_offset_hours,
+                    rollover_hour=cfg.trading_day_rollover_hour,
+                    persist_updates=not dry_run,
                 )
             except Exception as exc:
                 return _sys_err(
@@ -896,7 +976,12 @@ class PreTradeRiskGate:
                             now=now_dt,
                         )
                     self._account_state.record_order_attempt(
-                        account_id, strategy_id, equity_base=equity_base, now=now_dt
+                        account_id,
+                        strategy_id,
+                        equity_base=equity_base,
+                        utc_offset_hours=cfg.trading_day_utc_offset_hours,
+                        rollover_hour=cfg.trading_day_rollover_hour,
+                        now=now_dt,
                     )
             elif mode == "shadow":
                 allow = True

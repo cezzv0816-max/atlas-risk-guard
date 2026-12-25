@@ -45,7 +45,8 @@ def _http_call(url: str, *, method: str = "GET", body: bytes | None = None, head
 class TestServerAndSdk(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
-        self.token = "v2-prod-token-secret"
+        self.token = "v2-prod-trader-secret"
+        self.op_token = "v2-prod-operator-secret"
         self.srv = create_production_server(
             host="127.0.0.1",
             port=0,
@@ -59,6 +60,7 @@ class TestServerAndSdk(unittest.TestCase):
                 max_price_deviation_pct=0.0,
             ),
             api_token=self.token,
+            operator_token=self.op_token,
         )
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self._thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
@@ -93,12 +95,21 @@ class TestServerAndSdk(unittest.TestCase):
         )
         self.assertEqual(st_ep, 403)
 
-        client = AtlasGuardClient(base_url=self.base, api_token=self.token, account_id="live-1")
+        # Identical trader and operator tokens must refuse startup!
+        with self.assertRaises(RuntimeError):
+            create_production_server(
+                host="127.0.0.1", port=0, data_dir=self._td.name,
+                api_token="same-secret", operator_token="same-secret",
+            )
+
+        client = AtlasGuardClient(
+            base_url=self.base, api_token=self.token, operator_token=self.op_token, account_id="live-1"
+        )
         h = client.health()
         self.assertTrue(h["ok"])
         self.assertEqual(h["version"], __version__)
 
-        # Check creates reservation; release frees it via HTTP
+        # Check creates reservation; trader token CANNOT release it (403!), operator token CAN!
         v1 = client.check(
             symbol="BTC", asset_class="crypto", side="LONG",
             entry_price=100.0, stop_price=98.0, notional=100.0, equity=1000.0,
@@ -106,10 +117,22 @@ class TestServerAndSdk(unittest.TestCase):
         )
         self.assertTrue(v1["allow"])
         rid = v1["reservation"]["reservation_id"]
+        st_trader_rel, _ = _http_call(
+            f"{self.base}/api/v1/reservations/{rid}/release", method="POST", body=b"{}",
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        self.assertEqual(st_trader_rel, 403)
         rel = client.release_reservation(rid)
         self.assertTrue(rel["ok"])
 
-        # Recording -2.5% daily loss via HTTP triggers DAILY_LOSS_LIMIT_EXCEEDED on next order
+        # Trader token CANNOT post /account-state/outcome (403!)
+        st_trader_out, _ = _http_call(
+            f"{self.base}/api/v1/account-state/outcome", method="POST", body=b'{"pnl_pct": 50.0}',
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        self.assertEqual(st_trader_out, 403)
+
+        # Operator recording -2.5% daily loss via HTTP triggers DAILY_LOSS_LIMIT_EXCEEDED on next order
         client.record_trade_outcome(pnl_pct=-2.5, equity=975.0)
         v_halt = client.check(
             symbol="ETH", asset_class="crypto", side="LONG",
@@ -117,6 +140,15 @@ class TestServerAndSdk(unittest.TestCase):
         )
         self.assertFalse(v_halt["allow"])
         self.assertIn("DAILY_LOSS_LIMIT_EXCEEDED", v_halt["blocked_by"])
+
+        # Operator audited reset unlocks cleanly
+        rst = client.reset_account_circuit_breakers(reason="desk review ok", reset_hwm_to_equity=975.0)
+        self.assertTrue(rst["ok"])
+        v_ok = client.check(
+            symbol="ETH", asset_class="crypto", side="LONG",
+            entry_price=100.0, stop_price=98.0, notional=100.0, equity=975.0, open_positions=[],
+        )
+        self.assertTrue(v_ok["allow"])
 
     def test_http_input_fuzzing_never_500s_and_always_fails_closed(self):
         auth = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
