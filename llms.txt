@@ -1,0 +1,55 @@
+# Atlas Risk Guard (`v2.2.0`) — Technical Integration Spec for AI Coding Agents
+
+> Zero-dependency, Fail-Closed local pre-trade risk firewall kernel for Python trading bots & autonomous AI trading agents (`pip install atlas-risk-guard`, Python 3.10+ stdlib only, MIT).
+> Repository: https://github.com/cezzv0816-max/atlas-risk-guard
+> PyPI: https://pypi.org/project/atlas-risk-guard/
+
+## Security Contract (Non-Negotiable Defaults)
+1. Never touch broker trading or withdrawal keys. Use read-only broker snapshot reconcilers (`adapters/`) feeding `--context-file` with atomic `os.replace`.
+2. Always onboard in `mode="shadow"` first; inspect `atlas-audit-report` before switching to `mode="enforce"`.
+3. Never weaken security defaults (`allow_request_mode_override=False`, `trust_request_positions=False`, `trust_request_equity=False`, `trust_request_reference_price=False`, `trust_request_fx_and_multiplier=False`, `require_reference_price=True`, `expire_confirmed_reservations_on_ttl=False`).
+4. Over HTTP (`atlas-gate-server`), bind `127.0.0.1:8899` by default and enforce two distinct Bearer tokens:
+   - `ATLAS_API_TOKEN` (trader role): ONLY `POST /api/v1/pre-trade-check` and read-only `GET` endpoints.
+   - `ATLAS_OPERATOR_TOKEN` (OMS/operator role, distinct from `ATLAS_API_TOKEN`): `POST /api/v1/reservations/{id}/{confirm,release}`, `POST /api/v1/account-state/{outcome,reset}`.
+
+## Install & Verify
+```bash
+pip install atlas-risk-guard
+atlas-preflight-canary --standalone-rules-only --data-dir data
+atlas-verify-audit data/pre_trade_audit.jsonl
+```
+
+## Minimal In-Process Integration
+```python
+from atlas_risk_guard import GateConfig, PreTradeRiskGate
+
+gate = PreTradeRiskGate(
+    data_dir="data",
+    config=GateConfig.standalone_rules_only(mode="shadow", base_ccy="USD", max_loss_per_trade_pct=1.0),
+    context_provider=broker_snapshot_callable,  # returns (status_dict, {})
+)
+verdict = gate.evaluate({
+    "account_id": "main", "strategy_id": "agent-1", "client_order_id": "ord-001",
+    "venue": "BINANCE", "symbol": "BTC/USDT", "asset_class": "crypto", "side": "LONG",
+    "entry_price": 94200.0, "stop_price": 91400.0, "notional": 200.0,
+})
+if verdict["allow"]:
+    resv_id = verdict["reservation"]["reservation_id"]
+    # submit to broker; then call gate.confirm_reservation(resv_id) on fill or gate.release_reservation(resv_id) on reject/cancel
+```
+
+## Read-Only Broker Context Reconcilers (`adapters/`)
+All bundled adapters verify full protective stop coverage (`>= 99.9%` of open size), never touch trading keys, and emit `"news": None` (never fabricating news freshness):
+- `adapters/binance_usdm_readonly.py` (stdlib HMAC read-only REST -> `broker_context.json`)
+- `adapters/bybit_v5_readonly.py` (stdlib HMAC read-only V5 UTA -> `broker_context.json`)
+- `adapters/ibkr_readonly.py` (`ib_async`/`ib_insync` `readonly=True` -> `broker_context.json`)
+- `adapters/mt5_readonly.py` (MetaTrader 5 Forex/Prop read-only -> `broker_context.json`)
+- `examples/hyperliquid_readonly_adapter.py` (zero-key public `/info` -> `broker_context.json`, `currency="USDC"`)
+
+## CLIs
+- `atlas-gate-server` — Authenticated loopback HTTP risk gate
+- `atlas-entry-pause on|off|status` — Atomic holiday/thin-market entry pause (verified `reduce_only` exits unaffected)
+- `atlas-account-reset --account <id> --reason <msg>` — Audited unlock for latched daily/drawdown halts
+- `atlas-verify-audit <path>` — Genesis-to-tip SHA-256 / optional HMAC-SHA256 verification
+- `atlas-audit-report <path> --format md|html|json` — Audit summary report
+- `atlas-preflight-canary` — Read-only pre-session health probe

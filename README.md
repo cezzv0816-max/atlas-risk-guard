@@ -1,8 +1,18 @@
 # Atlas Risk Guard (`v2.2.0`)
 
+<p align="left">
+  <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/codeql.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/codeql.yml/badge.svg" alt="CodeQL SAST" /></a>
+  <a href="https://pypi.org/project/atlas-risk-guard/"><img src="https://img.shields.io/pypi/v/atlas-risk-guard?style=flat-square&amp;color=2ea043&amp;label=PyPI" alt="PyPI Version" /></a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B%20Zero%20Deps-3776ab?style=flat-square" alt="Python 3.10+ Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Coverage-89%25%20%28gate%20%E2%89%A585%25%29-2ea043?style=flat-square" alt="Coverage 89%" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-0969da?style=flat-square" alt="MIT License" /></a>
+  <a href="https://deepwiki.com/cezzv0816-max/atlas-risk-guard"><img src="https://img.shields.io/badge/DeepWiki-Architecture-4c9aff?style=flat-square" alt="DeepWiki" /></a>
+</p>
+
 **Embeddable Fail-Closed Pre-Trade Risk Kernel for Untrusted Strategies & AI Trading Agents** — *Never use a probabilistic model as the brake for a probabilistic model.* (Python 3.10+ stdlib only, `dependencies = []`, MIT).
 
-[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [Security & Threat Model](./SECURITY.md) · [Changelog](./CHANGELOG.md)
+[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [Read-Only Adapters](./adapters/README.md) · [Security & Threat Model](./SECURITY.md) · [AI Spec (`llms.txt`)](./llms.txt) · [Changelog](./CHANGELOG.md) · [Visual Cockpit UI](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **What it is**: A zero-dependency, deterministic **pre-trade circuit breaker & bidirectional snapshot-gated reservation engine** that runs in-process or over two-role authenticated loopback HTTP. Designed under the threat model that **strategy / LLM agent code is untrusted**: hallucinated prices, forged `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`, runaway order loops, concurrent/repeated exits, stale snapshots, and corrupted state all fail closed — leaving a hash-chained audit trail. Built for **AI/LLM trading agents**, **Prop Firm evaluations (FTMO/Topstep/Apex)**, and **multi-strategy Python desks** (Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy). **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
 
@@ -43,13 +53,28 @@ if verdict["allow"]:
     gate.confirm_reservation(resv_id, account_id="main")  # holds FILLED_PENDING_SNAPSHOT until broker snapshot catches up
 ```
 
-Run standalone examples (zero external packages):
+Run standalone examples & read-only broker reconcilers (zero external packages):
 ```bash
 python examples/quickstart_inproc.py
 python examples/ai_agent_guard.py
 python examples/multi_market_futures_fx.py
+python adapters/binance_usdm_readonly.py --self-test
+python adapters/bybit_v5_readonly.py --self-test
+python adapters/ibkr_readonly.py --self-test
+python adapters/mt5_readonly.py --self-test
 python examples/hyperliquid_readonly_adapter.py --self-test
 ```
+
+### Honest Read-Only Broker Reconcilers ([`adapters/`](./adapters/README.md))
+Every adapter requires **zero trading/withdrawal permissions**, verifies **>= 99.9% protective stop-order size coverage**, uses real exchange timestamps, and honestly emits `"news": null` (never fabricates news freshness):
+
+| Venue / Market | Adapter | Deps | Offline Self-Test |
+|---|---|---|---|
+| **Binance USD-M Futures** | [`adapters/binance_usdm_readonly.py`](./adapters/binance_usdm_readonly.py) | Zero (stdlib) | `--self-test` |
+| **Bybit V5 Unified Account** | [`adapters/bybit_v5_readonly.py`](./adapters/bybit_v5_readonly.py) | Zero (stdlib) | `--self-test` |
+| **Hyperliquid On-Chain Perps** | [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) | Zero (stdlib, zero keys) | `--self-test` |
+| **Interactive Brokers (IBKR)** | [`adapters/ibkr_readonly.py`](./adapters/ibkr_readonly.py) | Pure: zero / live: `ib_async` (`readonly=True`) | `--self-test` |
+| **MetaTrader 5 (Forex / Prop Firm)** | [`adapters/mt5_readonly.py`](./adapters/mt5_readonly.py) | Pure: zero / live: `MetaTrader5` | `--self-test` |
 
 ---
 
@@ -110,7 +135,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ## Testing & Benchmarks
 
 ```bash
-# Zero-dependency stdlib suite (49 tests: unit, CLI, HTTP endpoints/fuzzing, 16-thread/4-process TOCTOU, 250-trial properties & audit PoC regressions)
+# Zero-dependency stdlib suite (52 tests: unit, CLI, HTTP endpoints/fuzzing, 16-thread/4-process TOCTOU, 250-trial properties, audit PoCs & 5 read-only adapters)
 python -m unittest discover -s tests -v
 
 # Optional dev extras (Hypothesis property tests + >=85% coverage gate)

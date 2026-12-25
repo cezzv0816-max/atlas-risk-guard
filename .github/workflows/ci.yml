@@ -39,12 +39,16 @@ jobs:
       - name: Run full unittest suite (zero pip install)
         run: python -m unittest discover -s tests -v
 
-      - name: Run all runnable examples & benchmark
+      - name: Run all runnable examples, read-only adapters & benchmark
         run: |
           python examples/quickstart_inproc.py
           python examples/ai_agent_guard.py
           python examples/multi_market_futures_fx.py
           python examples/hyperliquid_readonly_adapter.py --self-test
+          python adapters/binance_usdm_readonly.py --self-test
+          python adapters/bybit_v5_readonly.py --self-test
+          python adapters/ibkr_readonly.py --self-test
+          python adapters/mt5_readonly.py --self-test
           python examples/benchmark_gate.py --inproc 200 --http 60 --workers 4
 
   hypothesis-and-coverage:

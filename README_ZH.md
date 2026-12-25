@@ -1,8 +1,18 @@
 # Atlas Risk Guard (`v2.2.0`)
 
+<p align="left">
+  <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/codeql.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/codeql.yml/badge.svg" alt="CodeQL SAST" /></a>
+  <a href="https://pypi.org/project/atlas-risk-guard/"><img src="https://img.shields.io/pypi/v/atlas-risk-guard?style=flat-square&amp;color=2ea043&amp;label=PyPI" alt="PyPI Version" /></a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B%20零依赖-3776ab?style=flat-square" alt="Python 3.10+ Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Coverage-89%25%20%28gate%20%E2%89%A585%25%29-2ea043?style=flat-square" alt="Coverage 89%" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-0969da?style=flat-square" alt="MIT License" /></a>
+  <a href="https://deepwiki.com/cezzv0816-max/atlas-risk-guard"><img src="https://img.shields.io/badge/DeepWiki-架构文档-4c9aff?style=flat-square" alt="DeepWiki" /></a>
+</p>
+
 **面向“不可信策略与 AI 交易 Agent”的零依赖、确定性发单前断路器内核**——*绝不用概率模型给概率模型当刹车*（Python 3.10+ 标准库，MIT 协议）。
 
-[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [安全与威胁模型](./SECURITY.md) · [更新日志](./CHANGELOG.md)
+[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [只读券商适配器](./adapters/README.md) · [安全与威胁模型](./SECURITY.md) · [AI 接入规范 (`llms.txt`)](./llms.txt) · [更新日志](./CHANGELOG.md) · [配套可视化驾驶舱](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前断路器与双向快照闭环预占内核**。按**“策略 / LLM Agent 代码本身不可信”**的前提设计：幻觉价格、伪造 `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`、死循环刷单、重复/并发平仓反手、快照过期或状态损坏一律默认拒单，并留存防篡改哈希审计链。适用于 **AI/LLM 交易 Agent**、**Prop Firm 自营考核（FTMO/Topstep/Apex）** 及 **多策略 Python 实盘小团队**（Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy）。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
 
@@ -59,8 +69,13 @@ if verdict["allow"]:
    - 账户本位币 `ccy` 由权威配置/快照锁定（禁止调用方传 `ccy` 坍缩汇率为 `1.0`）；非本位币 `quote_ccy` 必须在权威 `instrument_specs` 中声明，否则直接拒单（`INSTRUMENT_QUOTE_CCY_UNSPECIFIED_FAIL_CLOSED`），彻底堵死借合法汇率表缩小杠杆的绕过路径；`_live_equity` 优先汇总净值并严格匹配本位币。
    - 防乌龙指默认开启（`require_reference_price=True`、`trust_request_reference_price=False`），缺参考价或无权威报价源时自报 `mark_price` 一律 Fail-Closed。
    - 显式 `InstrumentId(venue, symbol, asset_class)` 保留 `.SS`/`.SZ`/`.HK`，零内置私有板块表。
-4. **诚实的零密钥链上对账示例**：
-   - [`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py) 核验止损触发单累计 `sz >= 99.9%` 覆盖整仓，显式输出 `news: None`（绝不伪造新鲜新闻时间戳）；其账户币种为 `"USDC"`，配合使用时请将配置 `base_ccy` 对齐为 `"USDC"`。
+4. **诚实的只读券商对账适配器矩阵（[`adapters/`](./adapters/README.md)）**：
+   - 全套适配器均严格只读（绝不索取下单/提现权限），统一校验交易所挂单止损累计覆盖率 `>= 99.9%`，绝不伪造新鲜新闻时间戳（显式输出 `news: None`）：
+     - **Binance USD-M 永续**：[`adapters/binance_usdm_readonly.py`](./adapters/binance_usdm_readonly.py)（零依赖标准库，`USDT` 账户对齐 `base_ccy="USDT"`）
+     - **Bybit V5 统一账户**：[`adapters/bybit_v5_readonly.py`](./adapters/bybit_v5_readonly.py)（零依赖标准库，同时核验持仓 `Full stopLoss` 与条件止损单）
+     - **Hyperliquid 链上永续**：[`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py)（零密钥零依赖，`USDC` 账户对齐 `base_ccy="USDC"`）
+     - **Interactive Brokers (IBKR)**：[`adapters/ibkr_readonly.py`](./adapters/ibkr_readonly.py)（`readonly=True` + 自动导出 `contract_multiplier`）
+     - **MetaTrader 5 (外汇 / Prop Firm)**：[`adapters/mt5_readonly.py`](./adapters/mt5_readonly.py)（校验原单 `pos.sl` + 自动导出合约乘数）
 
 ---
 
@@ -77,7 +92,7 @@ if verdict["allow"]:
 ## 测试与压测
 
 ```bash
-python -m unittest discover -s tests -v              # 49 项零依赖单测（含 CLI/HTTP/并发 TOCTOU/Fuzz/审计 PoC 回归，CI 含 Hypothesis 共 51 项，覆盖率 89%）
+python -m unittest discover -s tests -v              # 52 项零依赖单测（含 CLI/HTTP/并发 TOCTOU/Fuzz/审计 PoC/5 大只读适配器，CI 含 Hypothesis 共 54 项，覆盖率 89%）
 python examples/benchmark_gate.py                   # 本机延迟与吞吐实测
 ```
 

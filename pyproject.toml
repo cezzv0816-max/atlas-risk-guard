@@ -12,7 +12,28 @@ requires-python = ">=3.10"
 authors = [
     {name = "Atlas Risk Guard Contributors"}
 ]
-keywords = ["trading", "quant", "pre-trade", "risk-management", "fail-closed", "circuit-breaker", "audit-log"]
+keywords = [
+    "trading",
+    "quant",
+    "pre-trade",
+    "risk-management",
+    "risk-firewall",
+    "fail-closed",
+    "circuit-breaker",
+    "audit-log",
+    "ai-agents",
+    "llm-trading",
+    "prop-trading",
+    "ftmo",
+    "freqtrade",
+    "ccxt",
+    "hyperliquid",
+    "binance",
+    "bybit",
+    "ibkr",
+    "mt5",
+    "vnpy",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
