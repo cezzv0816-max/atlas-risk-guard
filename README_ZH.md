@@ -96,7 +96,7 @@ if verdict["allow"]:
      - **MetaTrader 5 (外汇 / Prop Firm)**：[`adapters/mt5_readonly.py`](./adapters/mt5_readonly.py)（校验原单 `pos.sl` + 自动导出合约乘数）
 5. **零依赖最小权限 MCP 服务端与大项目生态桥接（[`integrations/`](./integrations/README.md)）**：
    - **`atlas-mcp-server`**（标准 MCP JSON-RPC 2.0 stdio，零第三方依赖）：仅向不可信 AI 代理暴露 `check_pre_trade_order`、`get_gate_status`、`run_preflight_canary`；**刻意不暴露**熔断解锁、回报盈亏、释放预占或开关暂停等运维写操作（防 LLM 通过 MCP 自我解锁），支持 `--locked-account-id`。
-   - **`guard_tool_call` + 3 套开箱桥接**：[`tradingagents_guard.py`](./integrations/tradingagents_guard.py)（适配 `TradingAgents` / `Kronos` 多智能体决策）、[`langgraph_openai_tool_guard.py`](./integrations/langgraph_openai_tool_guard.py)（LangGraph / OpenAI Agents SDK 工具护栏）、[`prop_firm_ftmo_guard.py`](./integrations/prop_firm_ftmo_guard.py)（FTMO / Topstep / Apex 自营考核防爆号缓冲预设）。
+   - **`guard_tool_call` + 4 套开箱桥接**：[`claude_code_desk_agent8.py`](./examples/claude_code_desk_agent8.py)（给 Claude Code / 多智能体交易台外挂非大模型 **Agent #8 机械刹车**，拦截 20x+滑点爆仓单、幻觉报价与重复平仓反手）、[`tradingagents_guard.py`](./integrations/tradingagents_guard.py)（适配 `TradingAgents` / `Kronos` 多智能体决策）、[`langgraph_openai_tool_guard.py`](./integrations/langgraph_openai_tool_guard.py)（LangGraph / OpenAI Agents SDK 工具护栏）、[`prop_firm_ftmo_guard.py`](./integrations/prop_firm_ftmo_guard.py)（FTMO / Topstep / Apex 自营考核防爆号缓冲预设）。
 
 ---
 

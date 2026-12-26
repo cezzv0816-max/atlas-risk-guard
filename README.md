@@ -75,6 +75,7 @@ Run standalone examples & read-only broker reconcilers (zero external packages):
 ```bash
 python examples/quickstart_inproc.py
 python examples/ai_agent_guard.py
+python examples/claude_code_desk_agent8.py --self-test  # Drop-in non-LLM Agent #8 hard brake for Claude Code / LLM desks
 python examples/multi_market_futures_fx.py
 python adapters/binance_usdm_readonly.py --self-test
 python adapters/bybit_v5_readonly.py --self-test

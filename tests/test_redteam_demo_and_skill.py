@@ -102,6 +102,23 @@ class TestRedTeamDemoAndAgentSkill(unittest.TestCase):
         self.assertIn("trust_request_fx_and_multiplier", ref_content)
         self.assertIn("ATLAS_OPERATOR_TOKEN", ref_content)
 
+    def test_claude_code_desk_agent8_example_self_test(self):
+        import importlib.util
+
+        example_path = ROOT / "examples" / "claude_code_desk_agent8.py"
+        self.assertTrue(example_path.is_file(), f"Missing {example_path}")
+        spec = importlib.util.spec_from_file_location("claude_code_desk_agent8", example_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        summary = mod.run_agent8_demo(quiet=True)
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["broker_calls_executed"], 2)
+        self.assertTrue(summary["audit_verified"])
+        self.assertIn("TRADE_RISK_EXCEEDS_LIMIT", summary["scenario_1_20x_blocked"])
+        self.assertIn("PRICE_DEVIATION_EXCEEDS_LIMIT", summary["scenario_2_hallucination_blocked"])
+        self.assertIn("REDUCE_ONLY_EXCEEDS_OPEN_POSITION", summary["scenario_4_duplicate_exit_blocked"])
+
 
 if __name__ == "__main__":
     unittest.main()

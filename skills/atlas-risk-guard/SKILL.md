@@ -117,6 +117,7 @@ Use or mirror one of the bundled read-only adapters (zero trading/withdrawal per
 - MetaTrader 5 / Prop Firms: `adapters/mt5_readonly.py`
 
 For Prop Firm challenges (FTMO / Topstep / Apex), use the pre-calibrated preset helper in `integrations/prop_firm_ftmo_guard.py` (`build_prop_firm_config("ftmo_100k" | "topstep_50k" | "apex_50k")`).
+For multi-agent Claude Code / LLM trading desks (where an LLM prompt acts as "Risk Manager"), wire Atlas as a deterministic non-LLM **Agent #8** right before the broker API — see `examples/claude_code_desk_agent8.py`.
 
 ---
 
