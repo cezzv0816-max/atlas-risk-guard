@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas-risk-guard"
-version = "2.3.0"
-description = "Zero-dependency Fail-Closed local Pre-Trade Risk Guard SDK & MCP Server with atomic in-flight quota reservations, account circuit breakers, anti-fat-finger rules, and append-only audit chains"
+version = "2.4.0"
+description = "Zero-dependency Fail-Closed local Pre-Trade Risk Guard SDK, MCP Server & Agent Skill with atomic in-flight quota reservations, account circuit breakers, anti-fat-finger rules, and append-only audit chains"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
@@ -25,6 +25,9 @@ keywords = [
     "llm-trading",
     "mcp",
     "model-context-protocol",
+    "agent-skills",
+    "claude-code",
+    "cursor",
     "prop-trading",
     "ftmo",
     "freqtrade",
@@ -66,6 +69,7 @@ Issues = "https://github.com/cezzv0816-max/atlas-risk-guard/issues"
 [project.scripts]
 atlas-gate-server = "atlas_risk_guard.server:main"
 atlas-mcp-server = "atlas_risk_guard.mcp_server:main"
+atlas-redteam-demo = "atlas_risk_guard.redteam_demo:main"
 atlas-verify-audit = "atlas_risk_guard.verify_audit:main"
 atlas-audit-report = "atlas_risk_guard.audit_report:main"
 atlas-entry-pause = "atlas_risk_guard.entry_pause:main"

@@ -1,4 +1,4 @@
-# Security Policy & Threat Model (`v2.3.0`)
+# Security Policy & Threat Model (`v2.4.0`)
 
 ## Trust Assumptions
 - **Strategy / AI agent code is treated as untrusted**: callers cannot:

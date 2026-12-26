@@ -19,6 +19,7 @@ from .mcp_server import AtlasMcpServer, MCP_PROTOCOL_VERSION, guard_tool_call
 from .mixin import AtlasGuardMixin, atlas_guard
 from .models import EvaluationContext, InstrumentId, LossCalculation, RiskCheck, normalize_symbol
 from .preflight_canary import CANARY_SCHEMA, run_preflight_canary
+from .redteam_demo import run_redteam_demo
 from .reservation import ReservationLedger
 from .rules import (
     AccountCircuitBreakerRule,
@@ -87,6 +88,7 @@ __all__ = [
     "read_entry_pause",
     "write_entry_pause",
     "run_preflight_canary",
+    "run_redteam_demo",
     "AtlasGuardClient",
     "AtlasGuardMixin",
     "RiskGateDenied",

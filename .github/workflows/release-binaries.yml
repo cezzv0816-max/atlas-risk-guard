@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v2.3.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v2.4.0)"
         required: true
-        default: "v2.3.0"
+        default: "v2.4.0"
 
 permissions:
   contents: read

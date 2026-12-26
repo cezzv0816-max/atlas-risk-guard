@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.3.0`)
+# Atlas Risk Guard (`v2.4.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -12,9 +12,23 @@
 
 **面向“不可信策略与 AI 交易 Agent”的零依赖、确定性发单前断路器内核**——*绝不用概率模型给概率模型当刹车*（Python 3.10+ 标准库，MIT 协议）。
 
-[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [MCP 与大项目集成](./integrations/README.md) · [只读券商适配器](./adapters/README.md) · [安全与威胁模型](./SECURITY.md) · [AI 接入规范 (`llms.txt`)](./llms.txt) · [更新日志](./CHANGELOG.md) · [配套可视化驾驶舱](https://github.com/cezzv0816-max/atlas-risk-cockpit)
+[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skills/atlas-risk-guard/SKILL.md) · [MCP 与大项目集成](./integrations/README.md) · [只读券商适配器](./adapters/README.md) · [安全与威胁模型](./SECURITY.md) · [AI 接入规范 (`llms.txt`)](./llms.txt) · [更新日志](./CHANGELOG.md) · [配套可视化驾驶舱](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前断路器与双向快照闭环预占内核**。按**“策略 / LLM Agent 代码本身不可信”**的前提设计：幻觉价格、伪造 `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`、死循环刷单、重复/并发平仓反手、快照过期或状态损坏一律默认拒单，并留存防篡改哈希审计链。适用于 **AI/LLM 交易 Agent**、**Prop Firm 自营考核（FTMO/Topstep/Apex）** 及 **多策略 Python 实盘小团队**（Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy）。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
+
+---
+
+## 10 秒免 API Key 体验（零依赖，直接看 6 种 AI 绕过当场拦死）
+
+```bash
+# 1. 一行命令现场重放 6 种真实红队攻击（伪造参考价/币种8倍杠杆/16线程抢跑/重复平仓反手/MCP越权自解锁/过期快照+取整绕过）：
+pip install atlas-risk-guard && atlas-redteam-demo
+
+# 2. 或一行安装标准 Agent Skill（直接适配 Claude Code / Cursor / Codex / Antigravity）：
+npx skills add cezzv0816-max/atlas-risk-guard
+```
+
+> 装完 Skill 后，直接对你的 AI 编程助手说一句：*「用 Atlas 给我的下单函数套上 shadow 模式盘前硬风控闸门」*，即可按全部安全不变量自动完成接入。
 
 ---
 
@@ -55,7 +69,7 @@ if verdict["allow"]:
 
 ---
 
-## `v2.3.0` 核心能力
+## `v2.4.0` 核心能力
 
 1. **双向快照闭环预占（开仓 `ENTRY` + 平仓 `REDUCE_ONLY`）+ 确认成交永不静默过期**：
    - `context_provider()` 在锁外执行避免慢 I/O 阻塞；评估与 `fsync=True` 预占在串行锁内原子完成（通过 16 线程 & 4 进程并发 TOCTOU 压力测试）。
@@ -95,7 +109,7 @@ if verdict["allow"]:
 ## 测试与压测
 
 ```bash
-python -m unittest discover -s tests -v              # 57 项零依赖单测（含 CLI/HTTP/MCP/并发 TOCTOU/Fuzz/审计 PoC/5 大适配器与 3 大生态桥接，CI 含 Hypothesis 共 59 项，覆盖率 89%）
+python -m unittest discover -s tests -v              # 60 项零依赖单测（含 CLI/HTTP/MCP/红队演示与 Skill 校验/并发 TOCTOU/Fuzz/审计 PoC/5 大适配器与 3 大生态桥接，CI 含 Hypothesis 共 62 项，覆盖率 ≥89%）
 python examples/benchmark_gate.py                   # 本机延迟与吞吐实测
 ```
 

@@ -1,4 +1,4 @@
-# Architecture (`atlas-risk-guard v2.3.0`)
+# Architecture (`atlas-risk-guard v2.4.0`)
 
 ## Module Layout
 
@@ -16,6 +16,9 @@
 | `gate.py` | `PreTradeRiskGate` orchestrator: lock-free `context_provider()` fetch + serialized evaluation/reservation lock, unified receipt builder, pluggable rule registry, Prometheus `/metrics` |
 | `server.py` | Authenticated production HTTP server (`atlas-gate-server`) enforcing split Trader (`ATLAS_API_TOKEN`) vs Operator (`ATLAS_OPERATOR_TOKEN`) roles |
 | `client.py`, `mixin.py` | Zero-dep HTTP client (role-split headers), Freqtrade `AtlasGuardMixin`, and `@atlas_guard` decorator (supports direct in-process `gate=` with automatic exception rollback) |
+| `mcp_server.py` | Zero-dep least-privilege MCP JSON-RPC 2.0 stdio server (`atlas-mcp-server`) & `guard_tool_call()` wrapper (excludes operator unlock mutations) |
+| `redteam_demo.py` | Zero-API-key live red-team verification CLI (`atlas-redteam-demo`) executing 1 baseline order + 6 real exploit attempts + audit chain check |
+| `skills/atlas-risk-guard/` | Agent Skills open-standard package (`SKILL.md` + `references/security-invariants.md`) installable via `npx skills add cezzv0816-max/atlas-risk-guard` |
 
 ## Lock-Free Context Fetch & Snapshot-Gated Reservation State Machine
 

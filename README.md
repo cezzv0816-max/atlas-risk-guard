@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.3.0`)
+# Atlas Risk Guard (`v2.4.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -12,9 +12,23 @@
 
 **Embeddable Fail-Closed Pre-Trade Risk Kernel for Untrusted Strategies & AI Trading Agents** — *Never use a probabilistic model as the brake for a probabilistic model.* (Python 3.10+ stdlib only, `dependencies = []`, MIT).
 
-[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [MCP & Ecosystem Integrations](./integrations/README.md) · [Read-Only Adapters](./adapters/README.md) · [Security & Threat Model](./SECURITY.md) · [AI Spec (`llms.txt`)](./llms.txt) · [Changelog](./CHANGELOG.md) · [Visual Cockpit UI](https://github.com/cezzv0816-max/atlas-risk-cockpit)
+[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [Agent Skill (`SKILL.md`)](./skills/atlas-risk-guard/SKILL.md) · [MCP & Ecosystem Integrations](./integrations/README.md) · [Read-Only Adapters](./adapters/README.md) · [Security & Threat Model](./SECURITY.md) · [AI Spec (`llms.txt`)](./llms.txt) · [Changelog](./CHANGELOG.md) · [Visual Cockpit UI](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **What it is**: A zero-dependency, deterministic **pre-trade circuit breaker & bidirectional snapshot-gated reservation engine** that runs in-process or over two-role authenticated loopback HTTP. Designed under the threat model that **strategy / LLM agent code is untrusted**: hallucinated prices, forged `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`, runaway order loops, concurrent/repeated exits, stale snapshots, and corrupted state all fail closed — leaving a hash-chained audit trail. Built for **AI/LLM trading agents**, **Prop Firm evaluations (FTMO/Topstep/Apex)**, and **multi-strategy Python desks** (Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy). **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
+
+---
+
+## Try in 10 Seconds (Zero API Keys, Zero Dependencies)
+
+```bash
+# 1. Watch 6 real LLM/bot exploits fail closed live against the kernel (<1s, 0 keys):
+pip install atlas-risk-guard && atlas-redteam-demo
+
+# 2. Or install as an Agent Skill (Claude Code / Cursor / Codex / Antigravity):
+npx skills add cezzv0816-max/atlas-risk-guard
+```
+
+> Paste this repo URL into Claude Code / Cursor / Codex with the skill installed and say: *"Wrap my broker order function with Atlas fail-closed risk guard in shadow mode."*
 
 ---
 
@@ -78,7 +92,7 @@ Every adapter requires **zero trading/withdrawal permissions**, verifies **>= 99
 
 ---
 
-## Key Capabilities (`v2.3.0`)
+## Key Capabilities (`v2.4.0`)
 
 ### 1. Snapshot-Gated Reservations (`ENTRY` & `REDUCE_ONLY`) + Non-Expiring Confirmed Fills
 - `context_provider()` runs **outside** the serialized state lock so slow broker I/O never blocks unrelated orders; rule evaluation + durable reservation persistence (`fsync_state=True`) execute atomically under a thread lock + timed cross-process OS file lock (Windows `msvcrt` & POSIX `fcntl`).
@@ -118,7 +132,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ```
 - **Trader token (`ATLAS_API_TOKEN`)**: `POST /api/v1/pre-trade-check`, `GET /api/v1/reservations`, `GET /api/v1/pre-trade-check/{history,verify,report}`, `GET /api/v1/entry-pause`, `GET/POST /api/v1/preflight-canary`, `GET /health`, `GET /metrics`.
 - **Operator token (`ATLAS_OPERATOR_TOKEN`)** *(must differ from `ATLAS_API_TOKEN`; returns 403 if unset)*: `POST /api/v1/reservations/{id}/{confirm,release}`, `POST /api/v1/account-state/{outcome,reset}`, opt-in `POST /api/v1/entry-pause`.
-- **Audited local CLIs**: `atlas-mcp-server`, `atlas-entry-pause`, `atlas-account-reset`, `atlas-verify-audit`, `atlas-audit-report`, `atlas-preflight-canary`.
+- **Audited local CLIs**: `atlas-redteam-demo`, `atlas-mcp-server`, `atlas-entry-pause`, `atlas-account-reset`, `atlas-verify-audit`, `atlas-audit-report`, `atlas-preflight-canary`.
 
 ### 4. Least-Privilege MCP Server & AI Agent Ecosystem Bridges ([`integrations/`](./integrations/README.md))
 ```bash
@@ -143,7 +157,7 @@ atlas-mcp-server --standalone-rules-only --context-file data/broker_context.json
 ## Testing & Benchmarks
 
 ```bash
-# Zero-dependency stdlib suite (57 tests: unit, CLI, HTTP, MCP protocol, 16-thread/4-process TOCTOU, 250-trial properties, audit PoCs, 5 adapters & 3 ecosystem bridges)
+# Zero-dependency stdlib suite (60 tests: unit, CLI, HTTP, MCP protocol, live red-team demo & Agent Skill checks, 16-thread/4-process TOCTOU, 250-trial properties, audit PoCs, 5 adapters & 3 ecosystem bridges)
 python -m unittest discover -s tests -v
 
 # Optional dev extras (Hypothesis property tests + >=85% coverage gate)

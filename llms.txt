@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.3.0`) — Technical Integration Spec for AI Coding Agents
+# Atlas Risk Guard (`v2.4.0`) — Technical Integration Spec for AI Coding Agents
 
 > Zero-dependency, Fail-Closed local pre-trade risk firewall kernel for Python trading bots & autonomous AI trading agents (`pip install atlas-risk-guard`, Python 3.10+ stdlib only, MIT).
 > Repository: https://github.com/cezzv0816-max/atlas-risk-guard
@@ -12,9 +12,11 @@
    - `ATLAS_API_TOKEN` (trader role): ONLY `POST /api/v1/pre-trade-check` and read-only `GET` endpoints.
    - `ATLAS_OPERATOR_TOKEN` (OMS/operator role, distinct from `ATLAS_API_TOKEN`): `POST /api/v1/reservations/{id}/{confirm,release}`, `POST /api/v1/account-state/{outcome,reset}`.
 
-## Install & Verify
+## Install & Verify (Zero API Keys)
 ```bash
 pip install atlas-risk-guard
+atlas-redteam-demo                 # <1s live verification of 6 real LLM/bot exploits + audit chain
+npx skills add cezzv0816-max/atlas-risk-guard   # Install Agent Skill for Claude Code / Cursor / Codex
 atlas-preflight-canary --standalone-rules-only --data-dir data
 atlas-verify-audit data/pre_trade_audit.jsonl
 ```
@@ -55,6 +57,7 @@ All bundled adapters verify full protective stop coverage (`>= 99.9%` of open si
 ## CLIs
 - `atlas-gate-server` — Authenticated loopback HTTP risk gate
 - `atlas-mcp-server` — Least-privilege MCP stdio server for AI agents
+- `atlas-redteam-demo` — Zero-API-key live 6-exploit red-team verification CLI (`--json`, `--pace`, `--self-test`)
 - `atlas-entry-pause on|off|status` — Atomic holiday/thin-market entry pause (verified `reduce_only` exits unaffected)
 - `atlas-account-reset --account <id> --reason <msg>` — Audited unlock for latched daily/drawdown halts
 - `atlas-verify-audit <path>` — Genesis-to-tip SHA-256 / optional HMAC-SHA256 verification

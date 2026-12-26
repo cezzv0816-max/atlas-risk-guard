@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.4.0] - 2026-12-26
+
+Zero-friction developer onboarding — **SDK + MCP Server + Agent Skill (`SKILL.md`)** trinity and instant zero-API-key red-team CLI demo (`dependencies = []` preserved):
+
+### Added
+- **Official Agent Skill Package (`skills/atlas-risk-guard/SKILL.md` + `references/security-invariants.md`)**: Follows the open Agent Skills convention (`npx skills add cezzv0816-max/atlas-risk-guard`) so Claude Code, Cursor, Codex, GitHub Copilot, and Antigravity can automatically wire `PreTradeRiskGate`, `guard_tool_call`, `atlas-mcp-server`, read-only broker adapters, and mandatory `shadow`-first onboarding without weakening any security invariant.
+- **Zero-API-Key Live Red-Team CLI (`atlas_risk_guard/redteam_demo.py`, CLI `atlas-redteam-demo`, API `run_redteam_demo`)**: Executes 1 legitimate baseline order plus 6 real adversarial attacks (forged `mark_price`, cross-currency `quote_ccy` 8x leverage shrink, 16-thread TOCTOU stampede, repeated `reduce_only` exit flip, MCP operator privilege escalation, stale snapshot + `step_size` weakening bypass) against the live kernel & `verify_audit_chain()` inside an isolated temp directory in `<1s`. Supports `--json`, `--no-color`, `--pace <sec>` (for GIF/asciinema demos), and `--self-test` (wired into CI).
+- **Tests (`tests/test_redteam_demo_and_skill.py`)**: Full coverage of `run_redteam_demo`, CLI flags, color formatting, and Agent Skill frontmatter/reference validation.
+
 ## [2.3.0] - 2026-12-26
 
 Zero-dependency MCP (Model Context Protocol) server & major-project ecosystem bridges — keeping `dependencies = []`:
