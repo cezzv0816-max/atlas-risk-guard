@@ -16,6 +16,10 @@
 
 > **What it is**: A zero-dependency, deterministic **pre-trade circuit breaker & bidirectional snapshot-gated reservation engine** that runs in-process or over two-role authenticated loopback HTTP. Designed under the threat model that **strategy / LLM agent code is untrusted**: hallucinated prices, forged `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`, runaway order loops, concurrent/repeated exits, stale snapshots, and corrupted state all fail closed — leaving a hash-chained audit trail. Built for **AI/LLM trading agents**, **Prop Firm evaluations (FTMO/Topstep/Apex)**, and **multi-strategy Python desks** (Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy). **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
 
+<p align="center">
+  <img src="./docs/redteam-demo.png" alt="Atlas Risk Guard v2.4.0 Live Red-Team CLI Demo — 6/6 Real LLM & Bot Exploits Blocked in 93ms" width="92%" />
+</p>
+
 ---
 
 ## Try in 10 Seconds (Zero API Keys, Zero Dependencies)

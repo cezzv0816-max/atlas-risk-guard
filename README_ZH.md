@@ -16,6 +16,10 @@
 
 > **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前断路器与双向快照闭环预占内核**。按**“策略 / LLM Agent 代码本身不可信”**的前提设计：幻觉价格、伪造 `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`、死循环刷单、重复/并发平仓反手、快照过期或状态损坏一律默认拒单，并留存防篡改哈希审计链。适用于 **AI/LLM 交易 Agent**、**Prop Firm 自营考核（FTMO/Topstep/Apex）** 及 **多策略 Python 实盘小团队**（Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy）。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
 
+<p align="center">
+  <img src="./docs/redteam-demo.png" alt="Atlas Risk Guard v2.4.0 免 API Key 实时红队演示 — 93ms 拦死 6 种 AI 与机器人绕过" width="92%" />
+</p>
+
 ---
 
 ## 10 秒免 API Key 体验（零依赖，直接看 6 种 AI 绕过当场拦死）
