@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.5.0] - 2026-12-26
+
+Unbypassable Agent Ecosystem Middleware — **Transparent MCP Firewall Proxy (`atlas-mcp-proxy`)** & **Native Claude Code Plugin + `PreToolUse` Hard Wall (`.claude-plugin/` + `atlas-claude-hook`)** (`dependencies = []` preserved):
+
+### Added
+- **Transparent Fail-Closed MCP Stdio Firewall Proxy (`atlas_risk_guard/mcp_proxy.py`, CLI `atlas-mcp-proxy`)**: Wraps ANY downstream broker MCP server (`alpacahq/alpaca-mcp-server`, Hyperliquid MCP, Binance/Bybit/CCXT MCP, IBKR/MT5 MCP) in-band over stdio JSON-RPC 2.0 with zero downstream code changes. Read-only tools pass straight through; withdrawal/operator tools are stripped from `tools/list` and hard-blocked; execution tools are intercepted and evaluated through `PreTradeRiskGate` before reaching the broker (auto-confirming into `FILLED_PENDING_SNAPSHOT` on success, auto-rolling back on downstream errors, rejecting JSON-RPC batch smuggling and id-less notifications fail-closed). Includes offline `--self-test` over real OS subprocess pipes.
+- **Native Claude Code Plugin & Deterministic `PreToolUse` Hook (`.claude-plugin/marketplace.json`, `.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`, `atlas_risk_guard/claude_hook.py`, CLI `atlas-claude-hook`)**: Installable in Claude Code via `claude plugin marketplace add cezzv0816-max/atlas-risk-guard`. Normal coding tools pass in `<5ms` (exit `0`), while broker order-execution and withdrawal tools hit the deterministic `PreToolUse` wall (exit `2` + structured `permissionDecision: "deny"` on risk violations, forged prices, or missing `ATLAS_CONTEXT_FILE`).
+- **Ecosystem Safety Recipes**: Added `integrations/alpaca_mcp_proxy_recipe.md` and `examples/claude_code_desk_agent8.py` (drop-in non-LLM Agent #8 hard brake for multi-agent Claude Code crypto desks).
+- **Tests (`tests/test_mcp_proxy_and_claude_hook.py`)**: Full protocol, anti-bypass, real-subprocess pipe, hook exit-code, and `.claude-plugin` manifest tests wired into CI.
+
 ## [2.4.0] - 2026-12-26
 
 Zero-friction developer onboarding — **SDK + MCP Server + Agent Skill (`SKILL.md`)** trinity and instant zero-API-key red-team CLI demo (`dependencies = []` preserved):

@@ -1,0 +1,16 @@
+{
+  "description": "Atlas Risk Guard deterministic PreToolUse hard wall: intercepts broker/MCP order-execution and withdrawal tools before execution, failing closed (exit 2) on risk breaches or missing broker context.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "(?i)(place|create|submit|open|execute|send|modify|replace|close).*order|(place|create|submit|open|execute)_position|withdraw|transfer_funds|send_funds|reset_account|record_trade_outcome|release_reservation|set_entry_pause",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "atlas-claude-hook"
+          }
+        ]
+      }
+    ]
+  }
+}

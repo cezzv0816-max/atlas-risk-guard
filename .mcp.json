@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "atlas-risk-guard": {
+      "command": "atlas-mcp-server",
+      "args": [
+        "--standalone-rules-only",
+        "--data-dir",
+        "${ATLAS_DATA_DIR:-./data/atlas_risk}",
+        "--context-file",
+        "${ATLAS_CONTEXT_FILE:-./data/broker_context.json}",
+        "--locked-account-id",
+        "${ATLAS_LOCKED_ACCOUNT_ID:-claude-desk}"
+      ]
+    }
+  }
+}

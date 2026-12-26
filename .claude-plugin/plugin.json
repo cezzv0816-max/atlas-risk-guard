@@ -1,0 +1,27 @@
+{
+  "name": "atlas-risk-guard",
+  "version": "2.5.0",
+  "description": "Zero-dependency Fail-Closed Pre-Trade Risk Firewall, Transparent MCP Firewall Proxy (`atlas-mcp-proxy`), and Deterministic `PreToolUse` Hard Wall (`atlas-claude-hook`) for untrusted AI trading agents.",
+  "author": {
+    "name": "Atlas Risk Guard Contributors",
+    "url": "https://atlasrisk.top/"
+  },
+  "homepage": "https://atlasrisk.top/ai-agent-risk-guard/",
+  "repository": "https://github.com/cezzv0816-max/atlas-risk-guard",
+  "license": "MIT",
+  "keywords": [
+    "trading",
+    "risk-firewall",
+    "pre-trade",
+    "mcp",
+    "mcp-proxy",
+    "fail-closed",
+    "ai-agents",
+    "prop-firm"
+  ],
+  "skills": [
+    "./skills/atlas-risk-guard"
+  ],
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}

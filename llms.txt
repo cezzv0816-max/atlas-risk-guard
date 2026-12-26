@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.4.0`) — Technical Integration Spec for AI Coding Agents
+# Atlas Risk Guard (`v2.5.0`) — Technical Integration Spec for AI Coding Agents
 
 > Zero-dependency, Fail-Closed local pre-trade risk firewall kernel for Python trading bots & autonomous AI trading agents (`pip install atlas-risk-guard`, Python 3.10+ stdlib only, MIT).
 > Repository: https://github.com/cezzv0816-max/atlas-risk-guard
@@ -55,6 +55,8 @@ All bundled adapters verify full protective stop coverage (`>= 99.9%` of open si
 - `integrations/prop_firm_ftmo_guard.py` — Pre-calibrated FTMO / Topstep / Apex Prop Firm presets (`build_prop_firm_config`).
 
 ## CLIs
+- `atlas-mcp-proxy` — Transparent fail-closed MCP stdio firewall proxy wrapping ANY downstream broker MCP (`--self-test`)
+- `atlas-claude-hook` — Deterministic Claude Code `PreToolUse` hard wall (`exit 2` on deny, `--self-test`)
 - `atlas-gate-server` — Authenticated loopback HTTP risk gate
 - `atlas-mcp-server` — Least-privilege MCP stdio server for AI agents
 - `atlas-redteam-demo` — Zero-API-key live 6-exploit red-team verification CLI (`--json`, `--pace`, `--self-test`)

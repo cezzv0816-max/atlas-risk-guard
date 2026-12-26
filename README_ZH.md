@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.4.0`)
+# Atlas Risk Guard (`v2.5.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -28,11 +28,18 @@
 # 1. 一行命令现场重放 6 种真实红队攻击（伪造参考价/币种8倍杠杆/16线程抢跑/重复平仓反手/MCP越权自解锁/过期快照+取整绕过）：
 pip install atlas-risk-guard && atlas-redteam-demo
 
-# 2. 或一行安装标准 Agent Skill（直接适配 Claude Code / Cursor / Codex / Antigravity）：
+# 2. 零依赖透明 MCP 防火墙代理（无侵入包住 alpaca-mcp-server / Hyperliquid / Binance 等任意下单 MCP，防提示词注入绕过）：
+atlas-mcp-proxy --self-test
+
+# 3. 两行命令安装 Claude Code 原生插件（PreToolUse exit 2 硬拦截墙 + Skill + MCP）：
+claude plugin marketplace add cezzv0816-max/atlas-risk-guard
+claude plugin install atlas-risk-guard@atlas-risk-guard
+
+# 4. 或一行安装通用 Agent Skill（适配 Claude Code / Cursor / Codex / Antigravity）：
 npx skills add cezzv0816-max/atlas-risk-guard
 ```
 
-> 装完 Skill 后，直接对你的 AI 编程助手说一句：*「用 Atlas 给我的下单函数套上 shadow 模式盘前硬风控闸门」*，即可按全部安全不变量自动完成接入。
+> **物理不可绕过（`v2.5.0`）**：`atlas-mcp-proxy` 在 JSON-RPC 管道中间强行截停下单工具并剥离提现/自解锁工具（详见 [`integrations/alpaca_mcp_proxy_recipe.md`](./integrations/alpaca_mcp_proxy_recipe.md)）；`atlas-claude-hook` 在 Claude Code `PreToolUse` 层对风险违规与缺失上下文直接 `exit 2` 硬拒单。
 
 ---
 
@@ -73,7 +80,7 @@ if verdict["allow"]:
 
 ---
 
-## `v2.4.0` 核心能力
+## `v2.5.0` 核心能力
 
 1. **双向快照闭环预占（开仓 `ENTRY` + 平仓 `REDUCE_ONLY`）+ 确认成交永不静默过期**：
    - `context_provider()` 在锁外执行避免慢 I/O 阻塞；评估与 `fsync=True` 预占在串行锁内原子完成（通过 16 线程 & 4 进程并发 TOCTOU 压力测试）。
@@ -94,8 +101,10 @@ if verdict["allow"]:
      - **Hyperliquid 链上永续**：[`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py)（零密钥零依赖，`USDC` 账户对齐 `base_ccy="USDC"`）
      - **Interactive Brokers (IBKR)**：[`adapters/ibkr_readonly.py`](./adapters/ibkr_readonly.py)（`readonly=True` + 自动导出 `contract_multiplier`）
      - **MetaTrader 5 (外汇 / Prop Firm)**：[`adapters/mt5_readonly.py`](./adapters/mt5_readonly.py)（校验原单 `pos.sl` + 自动导出合约乘数）
-5. **零依赖最小权限 MCP 服务端与大项目生态桥接（[`integrations/`](./integrations/README.md)）**：
-   - **`atlas-mcp-server`**（标准 MCP JSON-RPC 2.0 stdio，零第三方依赖）：仅向不可信 AI 代理暴露 `check_pre_trade_order`、`get_gate_status`、`run_preflight_canary`；**刻意不暴露**熔断解锁、回报盈亏、释放预占或开关暂停等运维写操作（防 LLM 通过 MCP 自我解锁），支持 `--locked-account-id`。
+5. **不可绕过的透明 MCP 代理、Claude Code 插件与大项目生态桥接（[`integrations/`](./integrations/README.md)）**：
+   - **`atlas-mcp-proxy`**（零依赖透明 MCP stdio 防火墙代理）：无侵入包住 `alpacahq/alpaca-mcp-server` / Hyperliquid / Binance / CCXT 等任意下游券商 MCP——只读工具透传、提现/越权工具从 `tools/list` 剥离并硬拒绝、下单工具在管道内强制过 14 条规则与快照预占（下游成功自动 `confirm`，报错自动回滚；拒绝 JSON-RPC 批处理夹带与无 `id` 盲发）。
+   - **Claude Code 原生插件 + `atlas-claude-hook`**：`.claude-plugin/` + `hooks/hooks.json` 原生接入 `PreToolUse`，普通代码工具 `<5ms` 放行，下单工具违规或缺 `ATLAS_CONTEXT_FILE` 直接返回 `permissionDecision: "deny"` + `exit 2`。
+   - **`atlas-mcp-server`**（最小权限 MCP 服务端）：仅暴露 `check_pre_trade_order`、`get_gate_status`、`run_preflight_canary`；**刻意不暴露**熔断解锁、回报盈亏、释放预占或开关暂停等运维写操作。
    - **`guard_tool_call` + 4 套开箱桥接**：[`claude_code_desk_agent8.py`](./examples/claude_code_desk_agent8.py)（给 Claude Code / 多智能体交易台外挂非大模型 **Agent #8 机械刹车**，拦截 20x+滑点爆仓单、幻觉报价与重复平仓反手）、[`tradingagents_guard.py`](./integrations/tradingagents_guard.py)（适配 `TradingAgents` / `Kronos` 多智能体决策）、[`langgraph_openai_tool_guard.py`](./integrations/langgraph_openai_tool_guard.py)（LangGraph / OpenAI Agents SDK 工具护栏）、[`prop_firm_ftmo_guard.py`](./integrations/prop_firm_ftmo_guard.py)（FTMO / Topstep / Apex 自营考核防爆号缓冲预设）。
 
 ---

@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.4.0`)
+# Atlas Risk Guard (`v2.5.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -28,11 +28,18 @@
 # 1. Watch 6 real LLM/bot exploits fail closed live against the kernel (<1s, 0 keys):
 pip install atlas-risk-guard && atlas-redteam-demo
 
-# 2. Or install as an Agent Skill (Claude Code / Cursor / Codex / Antigravity):
+# 2. Wrap ANY broker MCP server (Alpaca / Hyperliquid / Binance / CCXT) transparently:
+atlas-mcp-proxy --self-test
+
+# 3. Install as a native Claude Code Plugin (PreToolUse hard wall + Skill + MCP):
+claude plugin marketplace add cezzv0816-max/atlas-risk-guard
+claude plugin install atlas-risk-guard@atlas-risk-guard
+
+# 4. Or install as a portable Agent Skill (Claude Code / Cursor / Codex / Antigravity):
 npx skills add cezzv0816-max/atlas-risk-guard
 ```
 
-> Paste this repo URL into Claude Code / Cursor / Codex with the skill installed and say: *"Wrap my broker order function with Atlas fail-closed risk guard in shadow mode."*
+> **Unbypassable Middleware (`v2.5.0`)**: Unlike prompt rules or optional sidecar tools that a prompt-injected LLM can forget to call, **`atlas-mcp-proxy`** intercepts execution tools *inside the JSON-RPC stdio pipe* before reaching `alpaca-mcp-server` or any broker MCP, and **`atlas-claude-hook`** enforces a deterministic Claude Code `PreToolUse` hard wall (`exit 2`). See [`integrations/alpaca_mcp_proxy_recipe.md`](./integrations/alpaca_mcp_proxy_recipe.md).
 
 ---
 
@@ -97,7 +104,7 @@ Every adapter requires **zero trading/withdrawal permissions**, verifies **>= 99
 
 ---
 
-## Key Capabilities (`v2.4.0`)
+## Key Capabilities (`v2.5.0`)
 
 ### 1. Snapshot-Gated Reservations (`ENTRY` & `REDUCE_ONLY`) + Non-Expiring Confirmed Fills
 - `context_provider()` runs **outside** the serialized state lock so slow broker I/O never blocks unrelated orders; rule evaluation + durable reservation persistence (`fsync_state=True`) execute atomically under a thread lock + timed cross-process OS file lock (Windows `msvcrt` & POSIX `fcntl`).

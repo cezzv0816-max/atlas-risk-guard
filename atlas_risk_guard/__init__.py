@@ -3,6 +3,7 @@ from ._version import __version__
 from .audit import GENESIS_HASH, verify_audit_chain
 from .audit_report import build_audit_report, render_html_report, render_markdown_report
 from .circuit_breaker import AccountRiskStateStore, trading_day_key
+from .claude_hook import evaluate_claude_pre_tool_use
 from .client import AtlasGuardClient, RiskGateDenied
 from .config import GateConfig, RULE_VERSION
 from .entry_pause import (
@@ -15,6 +16,7 @@ from .entry_pause import (
 from .gate import PreTradeRiskGate, SCHEMA_VERSION
 from .locking import timed_file_lock
 from .loss_model import apply_exchange_rounding, compute_loss_projection
+from .mcp_proxy import AtlasMcpFirewallProxy, extract_order_from_tool_args, match_tool_policy
 from .mcp_server import AtlasMcpServer, MCP_PROTOCOL_VERSION, guard_tool_call
 from .mixin import AtlasGuardMixin, atlas_guard
 from .models import EvaluationContext, InstrumentId, LossCalculation, RiskCheck, normalize_symbol
@@ -94,7 +96,11 @@ __all__ = [
     "RiskGateDenied",
     "atlas_guard",
     "AtlasMcpServer",
+    "AtlasMcpFirewallProxy",
     "MCP_PROTOCOL_VERSION",
+    "extract_order_from_tool_args",
+    "match_tool_policy",
+    "evaluate_claude_pre_tool_use",
     "guard_tool_call",
     "create_production_server",
     "make_json_file_context_provider",

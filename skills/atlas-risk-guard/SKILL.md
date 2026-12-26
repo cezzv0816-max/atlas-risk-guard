@@ -68,9 +68,30 @@ For manual order pipelines, follow the **snapshot-gated reservation lifecycle**:
 4. On broker rejection/cancel, call `gate.release_reservation(resv_id, account_id=...)`.
 5. For closing/de-risking exits, pass `"reduce_only": True` with exact `quantity` or `notional` so exits bypass entry-only caps and circuit breakers while preventing repeated over-close flips.
 
-### Pattern B — Least-Privilege MCP Stdio Server (Claude Desktop / Cursor / Windsurf / Agent Clients)
+### Pattern B — Transparent MCP Firewall Proxy (`atlas-mcp-proxy`) or Least-Privilege `atlas-mcp-server`
 
-Use when connecting an LLM client over MCP JSON-RPC 2.0 (`2024-11-05`):
+**Preferred when the agent already calls a downstream broker MCP server** (e.g., `alpaca-mcp-server`, Hyperliquid MCP, Binance/CCXT MCP): wrap it in-band with `atlas-mcp-proxy` so a prompt-injected LLM cannot skip the check (`integrations/alpaca_mcp_proxy_recipe.md`):
+
+```json
+{
+  "mcpServers": {
+    "alpaca-guarded": {
+      "command": "atlas-mcp-proxy",
+      "args": [
+        "--standalone-rules-only", "--mode", "shadow",
+        "--data-dir", "./data/atlas_risk",
+        "--context-file", "./data/broker_context.json",
+        "--locked-account-id", "ai-desk",
+        "--default-venue", "ALPACA", "--base-ccy", "USD",
+        "--guard-tools", "place_stock_order,place_crypto_order",
+        "--", "alpaca-mcp-server"
+      ]
+    }
+  }
+}
+```
+
+Or run the standalone least-privilege MCP stdio server (`atlas-mcp-server`):
 
 ```json
 {

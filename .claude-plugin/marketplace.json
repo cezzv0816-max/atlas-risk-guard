@@ -1,0 +1,28 @@
+{
+  "name": "atlas-risk-guard",
+  "owner": {
+    "name": "Atlas Risk Guard",
+    "url": "https://github.com/cezzv0816-max/atlas-risk-guard"
+  },
+  "metadata": {
+    "description": "Zero-dependency, fail-closed deterministic pre-trade risk firewall, transparent MCP firewall proxy, and PreToolUse hard wall for AI trading agents.",
+    "version": "2.5.0"
+  },
+  "plugins": [
+    {
+      "name": "atlas-risk-guard",
+      "source": "./",
+      "description": "Drop-in non-LLM Agent #8 hard brake: blocks hallucinated prices, 20x leverage blowups, cross-currency spoofing, TOCTOU races, and duplicate reduce_only flips before broker APIs.",
+      "version": "2.5.0",
+      "category": "security",
+      "keywords": [
+        "trading-risk",
+        "pre-trade-firewall",
+        "mcp-proxy",
+        "fail-closed",
+        "quant",
+        "prop-firm"
+      ]
+    }
+  ]
+}
