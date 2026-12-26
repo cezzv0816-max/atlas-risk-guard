@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20零依赖-3776ab?style=flat-square" alt="Python 3.10+ Zero Dependencies" />
   <img src="https://img.shields.io/badge/Coverage-89%25%20%28gate%20%E2%89%A585%25%29-2ea043?style=flat-square" alt="Coverage 89%" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-0969da?style=flat-square" alt="MIT License" /></a>
+  <a href="https://glama.ai/mcp/servers/cezzv0816-max/atlas-risk-guard"><img src="https://glama.ai/mcp/servers/cezzv0816-max/atlas-risk-guard/badges/score.svg" alt="Glama MCP A级评分" height="20" /></a>
   <a href="https://deepwiki.com/cezzv0816-max/atlas-risk-guard"><img src="https://img.shields.io/badge/DeepWiki-架构文档-4c9aff?style=flat-square" alt="DeepWiki" /></a>
 </p>
 
