@@ -1,0 +1,141 @@
+name: Build & Attach Release Binaries
+
+on:
+  release:
+    types: [published]
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v2.3.0)"
+        required: true
+        default: "v2.3.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build-binaries:
+    name: Standalone Binaries (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+            ext: ".exe"
+            archive: zip
+          - os: ubuntu-latest
+            label: linux-x64
+            ext: ""
+            archive: tar.gz
+          - os: macos-latest
+            label: macos-arm64
+            ext: ""
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Determine release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          if [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${EVENT_RELEASE_TAG}" ]]; then
+            TAG="${EVENT_RELEASE_TAG}"
+          else
+            TAG="v$(python -c 'import atlas_risk_guard; print(atlas_risk_guard.__version__)')"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Target Release Tag: $TAG"
+
+      - name: Install build-time PyInstaller only (runtime stays zero-dep stdlib)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pyinstaller>=6.10"
+          python -m pip install --no-deps .
+
+      - name: Compile standalone atlas-mcp-server and atlas-gate-server binaries
+        shell: bash
+        run: |
+          cat <<'EOF' > _entry_mcp.py
+          from atlas_risk_guard.mcp_server import main
+          raise SystemExit(main())
+          EOF
+          cat <<'EOF' > _entry_gate.py
+          from atlas_risk_guard.server import main
+          raise SystemExit(main())
+          EOF
+          pyinstaller --onefile --clean --name atlas-mcp-server _entry_mcp.py
+          pyinstaller --onefile --clean --name atlas-gate-server _entry_gate.py
+
+      - name: Smoke-test compiled standalone binaries
+        shell: bash
+        run: |
+          ./dist/atlas-mcp-server${{ matrix.ext }} --self-test
+          ./dist/atlas-gate-server${{ matrix.ext }} --help >/dev/null
+          echo "Smoke tests passed on ${{ matrix.label }}"
+
+      - name: Package release assets and SHA-256 checksums
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          LABEL="${{ matrix.label }}"
+          EXT="${{ matrix.ext }}"
+          mkdir -p release_out stage/atlas-risk-guard-${TAG}-${LABEL}
+          cp "dist/atlas-mcp-server${EXT}" "stage/atlas-risk-guard-${TAG}-${LABEL}/"
+          cp "dist/atlas-gate-server${EXT}" "stage/atlas-risk-guard-${TAG}-${LABEL}/"
+          cp README.md LICENSE SECURITY.md "stage/atlas-risk-guard-${TAG}-${LABEL}/"
+
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            cp "dist/atlas-mcp-server.exe" "release_out/atlas-mcp-server-${TAG}-${LABEL}.exe"
+            python -c "import shutil; shutil.make_archive('release_out/atlas-risk-guard-${TAG}-${LABEL}', 'zip', 'stage', 'atlas-risk-guard-${TAG}-${LABEL}')"
+          else
+            tar -czf "release_out/atlas-risk-guard-${TAG}-${LABEL}.tar.gz" -C stage "atlas-risk-guard-${TAG}-${LABEL}"
+          fi
+
+          (
+            cd release_out
+            python - <<'PY'
+          import hashlib, pathlib
+          for p in sorted(pathlib.Path(".").iterdir()):
+              if p.is_file() and not p.name.endswith(".sha256"):
+                  h = hashlib.sha256(p.read_bytes()).hexdigest()
+                  (p.with_name(p.name + ".sha256")).write_text(f"{h}  {p.name}\n", encoding="utf-8")
+                  print(f"{h}  {p.name} ({p.stat().st_size} bytes)")
+          PY
+          )
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: atlas-risk-guard-${{ matrix.label }}
+          path: release_out/*
+
+      - name: Attach binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Atlas Risk Guard $TAG" --notes "Zero-dependency Fail-Closed Pre-Trade Risk Kernel & MCP Server ($TAG)." --latest || true
+          fi
+          gh release upload "$TAG" release_out/* --clobber
