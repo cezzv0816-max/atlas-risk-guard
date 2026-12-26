@@ -126,5 +126,6 @@ python examples/benchmark_gate.py                   # 本机延迟与吞吐实�
 | 本地 HTTP 串行（`atlas-gate-server`） | `5.70 ms` | `6.26 ms` / `16.23 ms` | `159 ops/s` |
 | 本地 HTTP 4 线程并发 | `20.10 ms` | `21.22 ms` / `40.68 ms` | `185 ops/s` |
 
-## 开源协议
-MIT（[`LICENSE`](./LICENSE)）。
+## 开源协议与官方支持
+- **开源协议**：MIT（[`LICENSE`](./LICENSE)），核心风控内核、MCP 服务、Agent Skill 与只读适配器 100% 开源免费。
+- **中文商业支持与赞助通道**：[官网（atlasrisk.top）](https://atlasrisk.top/) · [爱发电官方电铺（afdian.com/a/atlasC）](https://afdian.com/a/atlasC)（提供预打包自托管套件与 1 对 1 工程部署支持）。
