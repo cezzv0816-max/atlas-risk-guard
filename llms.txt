@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.2.0`) — Technical Integration Spec for AI Coding Agents
+# Atlas Risk Guard (`v2.3.0`) — Technical Integration Spec for AI Coding Agents
 
 > Zero-dependency, Fail-Closed local pre-trade risk firewall kernel for Python trading bots & autonomous AI trading agents (`pip install atlas-risk-guard`, Python 3.10+ stdlib only, MIT).
 > Repository: https://github.com/cezzv0816-max/atlas-risk-guard
@@ -46,8 +46,15 @@ All bundled adapters verify full protective stop coverage (`>= 99.9%` of open si
 - `adapters/mt5_readonly.py` (MetaTrader 5 Forex/Prop read-only -> `broker_context.json`)
 - `examples/hyperliquid_readonly_adapter.py` (zero-key public `/info` -> `broker_context.json`, `currency="USDC"`)
 
+## Ecosystem Bridges & MCP Server (`integrations/`)
+- `atlas-mcp-server` — Zero-dep MCP JSON-RPC 2.0 (`2024-11-05`) stdio server exposing ONLY least-privilege tools (`check_pre_trade_order`, `get_gate_status`, `run_preflight_canary`); operator mutations are intentionally excluded.
+- `guard_tool_call(gate, tool_fn, ...)` — Generic Python tool-call guard for LangGraph / OpenAI Agents SDK / CrewAI (`integrations/langgraph_openai_tool_guard.py`).
+- `integrations/tradingagents_guard.py` — Fail-closed decision parser & guard for `TauricResearch/TradingAgents` / `Kronos`.
+- `integrations/prop_firm_ftmo_guard.py` — Pre-calibrated FTMO / Topstep / Apex Prop Firm presets (`build_prop_firm_config`).
+
 ## CLIs
 - `atlas-gate-server` — Authenticated loopback HTTP risk gate
+- `atlas-mcp-server` — Least-privilege MCP stdio server for AI agents
 - `atlas-entry-pause on|off|status` — Atomic holiday/thin-market entry pause (verified `reduce_only` exits unaffected)
 - `atlas-account-reset --account <id> --reason <msg>` — Audited unlock for latched daily/drawdown halts
 - `atlas-verify-audit <path>` — Genesis-to-tip SHA-256 / optional HMAC-SHA256 verification

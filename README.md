@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.2.0`)
+# Atlas Risk Guard (`v2.3.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -12,7 +12,7 @@
 
 **Embeddable Fail-Closed Pre-Trade Risk Kernel for Untrusted Strategies & AI Trading Agents** — *Never use a probabilistic model as the brake for a probabilistic model.* (Python 3.10+ stdlib only, `dependencies = []`, MIT).
 
-[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [Read-Only Adapters](./adapters/README.md) · [Security & Threat Model](./SECURITY.md) · [AI Spec (`llms.txt`)](./llms.txt) · [Changelog](./CHANGELOG.md) · [Visual Cockpit UI](https://github.com/cezzv0816-max/atlas-risk-cockpit)
+[简体中文](./README_ZH.md) · [Architecture](./ARCHITECTURE.md) · [MCP & Ecosystem Integrations](./integrations/README.md) · [Read-Only Adapters](./adapters/README.md) · [Security & Threat Model](./SECURITY.md) · [AI Spec (`llms.txt`)](./llms.txt) · [Changelog](./CHANGELOG.md) · [Visual Cockpit UI](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **What it is**: A zero-dependency, deterministic **pre-trade circuit breaker & bidirectional snapshot-gated reservation engine** that runs in-process or over two-role authenticated loopback HTTP. Designed under the threat model that **strategy / LLM agent code is untrusted**: hallucinated prices, forged `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`, runaway order loops, concurrent/repeated exits, stale snapshots, and corrupted state all fail closed — leaving a hash-chained audit trail. Built for **AI/LLM trading agents**, **Prop Firm evaluations (FTMO/Topstep/Apex)**, and **multi-strategy Python desks** (Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy). **Not** a trading strategy, **not** an OMS replacement, and **not** a profitability tool.
 
@@ -118,7 +118,15 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ```
 - **Trader token (`ATLAS_API_TOKEN`)**: `POST /api/v1/pre-trade-check`, `GET /api/v1/reservations`, `GET /api/v1/pre-trade-check/{history,verify,report}`, `GET /api/v1/entry-pause`, `GET/POST /api/v1/preflight-canary`, `GET /health`, `GET /metrics`.
 - **Operator token (`ATLAS_OPERATOR_TOKEN`)** *(must differ from `ATLAS_API_TOKEN`; returns 403 if unset)*: `POST /api/v1/reservations/{id}/{confirm,release}`, `POST /api/v1/account-state/{outcome,reset}`, opt-in `POST /api/v1/entry-pause`.
-- **Audited local CLIs**: `atlas-entry-pause`, `atlas-account-reset`, `atlas-verify-audit`, `atlas-audit-report`, `atlas-preflight-canary`.
+- **Audited local CLIs**: `atlas-mcp-server`, `atlas-entry-pause`, `atlas-account-reset`, `atlas-verify-audit`, `atlas-audit-report`, `atlas-preflight-canary`.
+
+### 4. Least-Privilege MCP Server & AI Agent Ecosystem Bridges ([`integrations/`](./integrations/README.md))
+```bash
+# Run zero-dep MCP stdio server for Claude Desktop / Cursor / OpenAI Agents SDK / LangGraph:
+atlas-mcp-server --standalone-rules-only --context-file data/broker_context.json --locked-account-id ai-desk
+```
+- Exposes **only** `check_pre_trade_order`, `get_gate_status`, and `run_preflight_canary` over MCP JSON-RPC 2.0 (`2024-11-05`). Operator mutations (`reset_account`, `record_trade_outcome`, `release_reservation`, `set_entry_pause`) are **intentionally excluded** so an untrusted LLM cannot self-unlock circuit breakers.
+- Ready-to-run zero-dep bridges in [`integrations/`](./integrations/README.md): **`TradingAgents` / `Kronos`** (`tradingagents_guard.py`), **LangGraph / OpenAI Agents SDK `guard_tool_call`** (`langgraph_openai_tool_guard.py`), and **FTMO / Topstep / Apex Prop Firm presets** (`prop_firm_ftmo_guard.py`).
 
 ---
 
@@ -135,7 +143,7 @@ ATLAS_API_TOKEN="<trader-secret>" ATLAS_OPERATOR_TOKEN="<distinct-operator-secre
 ## Testing & Benchmarks
 
 ```bash
-# Zero-dependency stdlib suite (52 tests: unit, CLI, HTTP endpoints/fuzzing, 16-thread/4-process TOCTOU, 250-trial properties, audit PoCs & 5 read-only adapters)
+# Zero-dependency stdlib suite (57 tests: unit, CLI, HTTP, MCP protocol, 16-thread/4-process TOCTOU, 250-trial properties, audit PoCs, 5 adapters & 3 ecosystem bridges)
 python -m unittest discover -s tests -v
 
 # Optional dev extras (Hypothesis property tests + >=85% coverage gate)

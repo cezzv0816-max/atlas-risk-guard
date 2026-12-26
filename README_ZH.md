@@ -1,4 +1,4 @@
-# Atlas Risk Guard (`v2.2.0`)
+# Atlas Risk Guard (`v2.3.0`)
 
 <p align="left">
   <a href="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml"><img src="https://github.com/cezzv0816-max/atlas-risk-guard/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -12,7 +12,7 @@
 
 **面向“不可信策略与 AI 交易 Agent”的零依赖、确定性发单前断路器内核**——*绝不用概率模型给概率模型当刹车*（Python 3.10+ 标准库，MIT 协议）。
 
-[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [只读券商适配器](./adapters/README.md) · [安全与威胁模型](./SECURITY.md) · [AI 接入规范 (`llms.txt`)](./llms.txt) · [更新日志](./CHANGELOG.md) · [配套可视化驾驶舱](https://github.com/cezzv0816-max/atlas-risk-cockpit)
+[English](./README.md) · [架构设计](./ARCHITECTURE.md) · [MCP 与大项目集成](./integrations/README.md) · [只读券商适配器](./adapters/README.md) · [安全与威胁模型](./SECURITY.md) · [AI 接入规范 (`llms.txt`)](./llms.txt) · [更新日志](./CHANGELOG.md) · [配套可视化驾驶舱](https://github.com/cezzv0816-max/atlas-risk-cockpit)
 
 > **定位**：可嵌入进程内或通过双角色认证本地 HTTP 运行的**确定性下单前断路器与双向快照闭环预占内核**。按**“策略 / LLM Agent 代码本身不可信”**的前提设计：幻觉价格、伪造 `ccy`/`quote_ccy`/`fx_rate`/`contract_multiplier`、死循环刷单、重复/并发平仓反手、快照过期或状态损坏一律默认拒单，并留存防篡改哈希审计链。适用于 **AI/LLM 交易 Agent**、**Prop Firm 自营考核（FTMO/Topstep/Apex）** 及 **多策略 Python 实盘小团队**（Freqtrade/CCXT/Hyperliquid/IBKR/MT5/VnPy）。**不是**交易策略，**不替代**交易所原生止损或 OMS，也**不承诺**任何盈利表现。
 
@@ -76,6 +76,9 @@ if verdict["allow"]:
      - **Hyperliquid 链上永续**：[`examples/hyperliquid_readonly_adapter.py`](./examples/hyperliquid_readonly_adapter.py)（零密钥零依赖，`USDC` 账户对齐 `base_ccy="USDC"`）
      - **Interactive Brokers (IBKR)**：[`adapters/ibkr_readonly.py`](./adapters/ibkr_readonly.py)（`readonly=True` + 自动导出 `contract_multiplier`）
      - **MetaTrader 5 (外汇 / Prop Firm)**：[`adapters/mt5_readonly.py`](./adapters/mt5_readonly.py)（校验原单 `pos.sl` + 自动导出合约乘数）
+5. **零依赖最小权限 MCP 服务端与大项目生态桥接（[`integrations/`](./integrations/README.md)）**：
+   - **`atlas-mcp-server`**（标准 MCP JSON-RPC 2.0 stdio，零第三方依赖）：仅向不可信 AI 代理暴露 `check_pre_trade_order`、`get_gate_status`、`run_preflight_canary`；**刻意不暴露**熔断解锁、回报盈亏、释放预占或开关暂停等运维写操作（防 LLM 通过 MCP 自我解锁），支持 `--locked-account-id`。
+   - **`guard_tool_call` + 3 套开箱桥接**：[`tradingagents_guard.py`](./integrations/tradingagents_guard.py)（适配 `TradingAgents` / `Kronos` 多智能体决策）、[`langgraph_openai_tool_guard.py`](./integrations/langgraph_openai_tool_guard.py)（LangGraph / OpenAI Agents SDK 工具护栏）、[`prop_firm_ftmo_guard.py`](./integrations/prop_firm_ftmo_guard.py)（FTMO / Topstep / Apex 自营考核防爆号缓冲预设）。
 
 ---
 
@@ -92,7 +95,7 @@ if verdict["allow"]:
 ## 测试与压测
 
 ```bash
-python -m unittest discover -s tests -v              # 52 项零依赖单测（含 CLI/HTTP/并发 TOCTOU/Fuzz/审计 PoC/5 大只读适配器，CI 含 Hypothesis 共 54 项，覆盖率 89%）
+python -m unittest discover -s tests -v              # 57 项零依赖单测（含 CLI/HTTP/MCP/并发 TOCTOU/Fuzz/审计 PoC/5 大适配器与 3 大生态桥接，CI 含 Hypothesis 共 59 项，覆盖率 89%）
 python examples/benchmark_gate.py                   # 本机延迟与吞吐实测
 ```
 

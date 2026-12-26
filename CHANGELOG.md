@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.3.0] - 2026-12-26
+
+Zero-dependency MCP (Model Context Protocol) server & major-project ecosystem bridges — keeping `dependencies = []`:
+
+### Added
+- **Least-Privilege MCP Stdio Server (`atlas_risk_guard/mcp_server.py`, CLI `atlas-mcp-server`)**: Standard JSON-RPC 2.0 MCP server (`2024-11-05`) for Claude Desktop, Cursor, Windsurf, OpenAI Agents SDK, and LangGraph exposing strictly least-privilege tools (`check_pre_trade_order`, `get_gate_status`, `run_preflight_canary`). Intentionally does NOT expose operator mutations (`reset_account`, `record_trade_outcome`, `release_reservation`, `confirm_reservation`, `set_entry_pause`) so an untrusted LLM cannot self-unlock circuit breakers or lift `entry_pause`. Supports `--locked-account-id`, `--standalone-rules-only`, and `--self-test`.
+- **Generic Agent Tool-Call Wrapper (`guard_tool_call`)**: 10-line drop-in wrapper for LangGraph / OpenAI Agents SDK / CrewAI broker tools returning structured JSON denials on `DENY` (never invoking the broker) and automatically rolling back reservations if the broker tool raises.
+- **Ecosystem Bridges (`integrations/`)**:
+  - `integrations/tradingagents_guard.py` — Fail-closed decision normalizer & broker guard for `TauricResearch/TradingAgents`, `Kronos`, and multi-agent LLM desks.
+  - `integrations/prop_firm_ftmo_guard.py` — Pre-calibrated Prop Firm challenge presets (`ftmo_100k`, `topstep_50k`, `apex_50k`) with conservative daily-loss & latched HWM buffers inside firm limits, configurable CET/CME/EST rollover, and safe `reduce_only` exits.
+  - `integrations/langgraph_openai_tool_guard.py` — Drop-in tool-call guard example for LangGraph / OpenAI Agents SDK / CrewAI.
+- **Tests (`tests/test_mcp_and_integrations.py`)**: Full MCP JSON-RPC protocol, least-privilege adversarial rejection, `guard_tool_call` rollback, and integration self-tests wired into CI.
+
 ## [2.2.0] - 2026-12-25
 
 Complete closure of currency-identity anti-spoofing, `reduce_only` exit-reservation accounting, and non-expiring confirmed fill tracking:

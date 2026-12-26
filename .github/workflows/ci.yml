@@ -49,6 +49,10 @@ jobs:
           python adapters/bybit_v5_readonly.py --self-test
           python adapters/ibkr_readonly.py --self-test
           python adapters/mt5_readonly.py --self-test
+          python -m atlas_risk_guard.mcp_server --self-test
+          python integrations/tradingagents_guard.py --self-test
+          python integrations/prop_firm_ftmo_guard.py --self-test
+          python integrations/langgraph_openai_tool_guard.py --self-test
           python examples/benchmark_gate.py --inproc 200 --http 60 --workers 4
 
   hypothesis-and-coverage:

@@ -15,6 +15,7 @@ from .entry_pause import (
 from .gate import PreTradeRiskGate, SCHEMA_VERSION
 from .locking import timed_file_lock
 from .loss_model import apply_exchange_rounding, compute_loss_projection
+from .mcp_server import AtlasMcpServer, MCP_PROTOCOL_VERSION, guard_tool_call
 from .mixin import AtlasGuardMixin, atlas_guard
 from .models import EvaluationContext, InstrumentId, LossCalculation, RiskCheck, normalize_symbol
 from .preflight_canary import CANARY_SCHEMA, run_preflight_canary
@@ -90,6 +91,9 @@ __all__ = [
     "AtlasGuardMixin",
     "RiskGateDenied",
     "atlas_guard",
+    "AtlasMcpServer",
+    "MCP_PROTOCOL_VERSION",
+    "guard_tool_call",
     "create_production_server",
     "make_json_file_context_provider",
 ]
