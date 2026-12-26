@@ -9,6 +9,7 @@ Every reconciler in this directory adheres strictly to four security invariants:
 
 | Adapter | Venue / Stack | Dependencies | Account Currency | Offline Self-Test |
 |---|---|---|---|---|
+| [`alpaca_readonly.py`](./alpaca_readonly.py) | Alpaca Markets (Paper & Live Equities / Crypto — pairs with `atlas-mcp-proxy -- alpaca-mcp-server`) | **Zero (stdlib)** | `USD` (align `base_ccy="USD"`) | `python adapters/alpaca_readonly.py --self-test` |
 | [`binance_usdm_readonly.py`](./binance_usdm_readonly.py) | Binance USD-M Futures | **Zero (stdlib)** | `USDT` (align `base_ccy="USDT"`) | `python adapters/binance_usdm_readonly.py --self-test` |
 | [`bybit_v5_readonly.py`](./bybit_v5_readonly.py) | Bybit V5 Unified Trading Account | **Zero (stdlib)** | `USDT` / `USDC` | `python adapters/bybit_v5_readonly.py --self-test` |
 | [`../examples/hyperliquid_readonly_adapter.py`](../examples/hyperliquid_readonly_adapter.py) | Hyperliquid On-Chain Perps (zero keys) | **Zero (stdlib)** | `USDC` (align `base_ccy="USDC"`) | `python examples/hyperliquid_readonly_adapter.py --self-test` |

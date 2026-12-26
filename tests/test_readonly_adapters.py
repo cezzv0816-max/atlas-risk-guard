@@ -163,6 +163,30 @@ class TestReadOnlyAdapters(unittest.TestCase):
         self.assertIsNone(rows_mt5[1]["exchange_stop_price"])
         self.assertIsNone(mt5_snap["news"])
 
+    def test_alpaca_readonly_reconciler_full_bracket_vs_partial_stop(self):
+        from adapters.alpaca_readonly import build_context_snapshot as build_alpaca
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        snap = build_alpaca(
+            account_info={"equity": "25000.00", "currency": "USD"},
+            positions_raw=[
+                {"symbol": "NVDA", "asset_class": "us_equity", "qty": "10", "side": "long", "current_price": "140.00", "market_value": "1400.00"},
+                {"symbol": "AAPL", "asset_class": "us_equity", "qty": "10", "side": "long", "current_price": "220.00", "market_value": "2200.00"},
+            ],
+            open_orders=[
+                {"symbol": "NVDA", "status": "accepted", "type": "limit", "side": "buy", "legs": [
+                    {"symbol": "NVDA", "status": "held", "type": "stop", "side": "sell", "qty": "10", "filled_qty": "0", "stop_price": "134.00"},
+                ]},
+                {"symbol": "AAPL", "status": "new", "type": "stop", "side": "sell", "qty": "4", "filled_qty": "0", "stop_price": "210.00"},
+            ],
+            clock_info={"timestamp": now_iso},
+        )
+        rows = {r["symbol"]: r for r in snap["status"]["operator_summary"]["position_exposure"]["rows"]}
+        self.assertIsNone(snap["news"])
+        self.assertEqual(rows["NVDA"]["exchange_stop_price"], 134.0)
+        self.assertIsNone(rows["AAPL"]["exchange_stop_price"])
+        self.assertEqual(snap["status"]["reference_prices"]["ALPACA:NVDA"], 140.0)
+
 
 if __name__ == "__main__":
     unittest.main()

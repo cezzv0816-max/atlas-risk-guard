@@ -35,6 +35,14 @@ Claude Desktop / Claude Code / Cursor / OpenClaw
 ```bash
 pip install atlas-risk-guard
 atlas-mcp-proxy --self-test
+python adapters/alpaca_readonly.py --self-test
+```
+
+Run the bundled zero-dependency read-only Alpaca reconciler (Paper API by default, read-only GET endpoints only) to keep `broker_context.json` fresh with verified stop-loss coverage:
+
+```bash
+APCA_API_KEY_ID=... APCA_API_SECRET_KEY=... \
+  python adapters/alpaca_readonly.py --out /abs/path/to/broker_context.json --interval 15
 ```
 
 Expected output confirms:

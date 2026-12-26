@@ -45,6 +45,7 @@ jobs:
           python examples/ai_agent_guard.py
           python examples/multi_market_futures_fx.py
           python examples/hyperliquid_readonly_adapter.py --self-test
+          python adapters/alpaca_readonly.py --self-test
           python adapters/binance_usdm_readonly.py --self-test
           python adapters/bybit_v5_readonly.py --self-test
           python adapters/ibkr_readonly.py --self-test
