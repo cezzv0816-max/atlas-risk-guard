@@ -1,4 +1,4 @@
-# Architecture (`atlas-risk-guard v2.2.0`)
+# Architecture (`atlas-risk-guard v2.3.0`)
 
 ## Module Layout
 

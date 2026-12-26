@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atlas Risk Guard v2.0 — Read-Only Pre-Flight Canary Probe (zero orders, zero audit mutation)."""
+"""Atlas Risk Guard — Read-Only Pre-Flight Canary Probe (zero orders, zero audit mutation)."""
 from __future__ import annotations
 
 import argparse
@@ -157,7 +157,7 @@ def run_preflight_canary(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Atlas v2.0 read-only Pre-Flight Canary self-check.")
+    parser = argparse.ArgumentParser(description="Atlas Risk Guard read-only Pre-Flight Canary self-check.")
     parser.add_argument("--data-dir", default="data", help="Data directory (default: data)")
     parser.add_argument("--config", default=None, help="Optional gate JSON config file path")
     parser.add_argument("--entry-pause", default=None, help="Optional entry_pause JSON path")

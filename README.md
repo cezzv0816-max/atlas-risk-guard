@@ -78,7 +78,7 @@ Every adapter requires **zero trading/withdrawal permissions**, verifies **>= 99
 
 ---
 
-## Key Capabilities (`v2.2.0`)
+## Key Capabilities (`v2.3.0`)
 
 ### 1. Snapshot-Gated Reservations (`ENTRY` & `REDUCE_ONLY`) + Non-Expiring Confirmed Fills
 - `context_provider()` runs **outside** the serialized state lock so slow broker I/O never blocks unrelated orders; rule evaluation + durable reservation persistence (`fsync_state=True`) execute atomically under a thread lock + timed cross-process OS file lock (Windows `msvcrt` & POSIX `fcntl`).

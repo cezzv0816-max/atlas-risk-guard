@@ -1,4 +1,4 @@
-"""Atlas Risk Guard v2.0 — Modular Fail-Closed Pre-Trade Risk Firewall SDK (zero runtime dependencies)."""
+"""Atlas Risk Guard — Modular Fail-Closed Pre-Trade Risk Firewall SDK & MCP Server (zero runtime dependencies)."""
 from ._version import __version__
 from .audit import GENESIS_HASH, verify_audit_chain
 from .audit_report import build_audit_report, render_html_report, render_markdown_report

@@ -55,7 +55,7 @@ if verdict["allow"]:
 
 ---
 
-## `v2.2.0` 核心能力
+## `v2.3.0` 核心能力
 
 1. **双向快照闭环预占（开仓 `ENTRY` + 平仓 `REDUCE_ONLY`）+ 确认成交永不静默过期**：
    - `context_provider()` 在锁外执行避免慢 I/O 阻塞；评估与 `fsync=True` 预占在串行锁内原子完成（通过 16 线程 & 4 进程并发 TOCTOU 压力测试）。

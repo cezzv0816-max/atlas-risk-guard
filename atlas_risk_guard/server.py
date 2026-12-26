@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atlas Risk Guard v2.0 — Clean Authenticated Production Pre-Trade Risk Gate Server.
+"""Atlas Risk Guard — Clean Authenticated Production Pre-Trade Risk Gate Server.
 
 Zero synthetic demo data, zero third-party dependencies.
 Supports:
@@ -480,7 +480,7 @@ def create_production_server(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Atlas Risk Guard v2.0 — Authenticated Production Pre-Trade Risk Gate Server.")
+    parser = argparse.ArgumentParser(description="Atlas Risk Guard — Authenticated Production Pre-Trade Risk Gate Server.")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--data-dir", default=None)

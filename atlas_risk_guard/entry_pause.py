@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atlas Risk Guard v2.0 — Atomic Holiday / Thin-Market Entry Pause Switch.
+"""Atlas Risk Guard — Atomic Holiday / Thin-Market Entry Pause Switch.
 
 Zero third-party dependencies (Python 3.10+ stdlib only).
 File-backed atomic JSON state (`tempfile + fsync + os.replace`) checked ONLY on brand-new
@@ -159,7 +159,7 @@ def write_entry_pause(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Manage Atlas v2.0 holiday / thin-market entry_pause switch.")
+    parser = argparse.ArgumentParser(description="Manage Atlas Risk Guard holiday / thin-market entry_pause switch.")
     parser.add_argument("--data-dir", default="data", help="Data directory (default: data)")
     parser.add_argument("--path", default=None, help="Explicit state file path override")
     sub = parser.add_subparsers(dest="cmd", required=True)
